@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import { initDb, query } from './db.js';
+import { authRouter } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(__dirname, '../public');
@@ -35,13 +36,18 @@ app.get('/api/health', async (_req, res, next) => {
   }
 });
 
+app.use('/api/auth', authRouter);
+
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Rota não encontrada' });
 });
 
 app.use((err, _req, res, _next) => {
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'JSON inválido no corpo da requisição' });
+  }
   console.error(err);
-  res.status(500).json({ error: 'Erro interno do servidor' });
+  return res.status(500).json({ error: 'Erro interno do servidor' });
 });
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
