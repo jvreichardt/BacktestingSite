@@ -5,6 +5,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import { initDb, query } from './db.js';
 import { authRouter } from './auth.js';
+import { apiRouter } from './routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(__dirname, '../public');
@@ -37,6 +38,7 @@ app.get('/api/health', async (_req, res, next) => {
 });
 
 app.use('/api/auth', authRouter);
+app.use('/api', apiRouter);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Rota não encontrada' });
