@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Painel Admin — BacktestLab</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="/app.js" defer></script>
+</head>
+<body data-page="admin">
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="/" class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>Backtest<strong>Lab</strong></span>
+      </a>
+
+      <nav class="nav-links" aria-label="Navegação principal">
+        <a href="/" class="nav-link">Simulador</a>
+        <a href="/admin.html" class="nav-link active">Painel Admin</a>
+      </nav>
+
+      <div id="user-controls" class="user-controls">
+        <span class="muted small">Verificando sessão...</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <div id="alert-box" class="alert hidden" role="alert" aria-live="polite"></div>
+
+    <!-- Aviso de bloqueio (401 / 403) -->
+    <section id="admin-gate" class="card gate-card hidden">
+      <span id="admin-gate-code" class="badge badge-danger mono">HTTP 401</span>
+      <h1 id="admin-gate-title">Acesso restrito</h1>
+      <p id="admin-gate-msg" class="muted">Faça login com uma conta de perfil ADMIN para gerenciar ativos e candles históricos.</p>
+      <div class="gate-actions">
+        <a href="/" class="btn btn-primary">Voltar para o Simulador</a>
+        <button type="button" id="btn-test-403" class="btn btn-ghost hidden">Testar proteção da API (403)</button>
+      </div>
+    </section>
+
+    <!-- Console Admin -->
+    <div id="admin-panel" class="dashboard-stack hidden">
+      <section class="page-intro">
+        <span class="eyebrow">ADMINISTRAÇÃO DE DADOS DE MERCADO</span>
+        <h1>Gestão de Ativos e Candles Históricos</h1>
+        <p class="muted">Cadastre novos tickers, atualize informações de mercado e insira cotações diárias diretamente no PostgreSQL.</p>
+      </section>
+
+      <div class="workspace-grid">
+        <!-- Formulário de Ativo -->
+        <section class="card" aria-label="Cadastrar ou editar ativo">
+          <div class="card-header">
+            <div>
+              <h2 id="asset-form-title">Novo Ativo</h2>
+              <p class="small muted">Tickers duplicados retornam <code>409 Conflict</code>.</p>
+            </div>
+            <button type="button" id="btn-reset-asset" class="btn-link small hidden">Cancelar edição</button>
+          </div>
+
+          <form id="asset-form" class="form-stack">
+            <input type="hidden" id="asset-id" />
+            <div class="field-row">
+              <div class="field">
+                <label for="asset-ticker">Ticker</label>
+                <input id="asset-ticker" type="text" required maxlength="16" placeholder="Ex.: SOL, NVDA" />
+              </div>
+              <div class="field">
+                <label for="asset-market">Mercado</label>
+                <select id="asset-market" required>
+                  <option value="CRYPTO">CRYPTO</option>
+                  <option value="STOCK">STOCK</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="asset-name">Nome Completo</label>
+                <input id="asset-name" type="text" required minlength="2" maxlength="120" placeholder="Ex.: Solana" />
+              </div>
+              <div class="field">
+                <label for="asset-currency">Moeda</label>
+                <input id="asset-currency" type="text" value="USD" maxlength="8" required />
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-full">Salvar Ativo</button>
+          </form>
+        </section>
+
+        <!-- Formulário de Candle -->
+        <section class="card" aria-label="Inserir ou atualizar candle">
+          <div class="card-header">
+            <div>
+              <h2>Adicionar / Atualizar Candle Diário</h2>
+              <p class="small muted">Valida integridade OHLC no servidor (<code>low &lt;= open/close &lt;= high</code>).</p>
+            </div>
+          </div>
+
+          <form id="candle-form" class="form-stack">
+            <div class="field-row">
+              <div class="field">
+                <label for="candle-asset">Ativo</label>
+                <select id="candle-asset" required></select>
+              </div>
+              <div class="field">
+                <label for="candle-date">Data</label>
+                <input id="candle-date" type="date" value="2026-01-02" required />
+              </div>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="candle-open">Abertura (Open)</label>
+                <input id="candle-open" type="number" step="0.0001" min="0.0001" required placeholder="100.00" />
+              </div>
+              <div class="field">
+                <label for="candle-close">Fechamento (Close)</label>
+                <input id="candle-close" type="number" step="0.0001" min="0.0001" required placeholder="104.50" />
+              </div>
+            </div>
+
+            <div class="field-row-3">
+              <div class="field">
+                <label for="candle-high">Máxima (High)</label>
+                <input id="candle-high" type="number" step="0.0001" min="0.0001" required placeholder="106.00" />
+              </div>
+              <div class="field">
+                <label for="candle-low">Mínima (Low)</label>
+                <input id="candle-low" type="number" step="0.0001" min="0.0001" required placeholder="99.00" />
+              </div>
+              <div class="field">
+                <label for="candle-volume">Volume</label>
+                <input id="candle-volume" type="number" step="1" min="0" value="1000000" required />
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-accent btn-full">Salvar Candle</button>
+          </form>
+        </section>
+      </div>
+
+      <!-- Tabela de Ativos -->
+      <section class="card" aria-label="Ativos cadastrados">
+        <div class="card-header">
+          <div>
+            <h2>Ativos Cadastrados</h2>
+            <p class="small muted">Clique em "Candles" para inspecionar as últimas cotações diárias do ativo.</p>
+          </div>
+          <span id="admin-assets-count" class="badge mono">0 ativos</span>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Ticker</th>
+                <th>Nome</th>
+                <th>Mercado</th>
+                <th class="num">Candles</th>
+                <th>Período</th>
+                <th class="num">Último Close</th>
+                <th class="actions-col">Ações</th>
+              </tr>
+            </thead>
+            <tbody id="admin-assets-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Visualização de Candles Recentes -->
+      <section id="candles-preview-card" class="card hidden" aria-label="Últimos candles do ativo">
+        <div class="card-header">
+          <div>
+            <h2 id="candles-preview-title">Últimos Candles</h2>
+            <p class="small muted">Exibindo os 15 registros mais recentes no banco.</p>
+          </div>
+          <button type="button" id="btn-close-candles" class="btn btn-ghost btn-sm">Fechar</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Data</th>
+                <th class="num">Open</th>
+                <th class="num">High</th>
+                <th class="num">Low</th>
+                <th class="num">Close</th>
+                <th class="num">Volume</th>
+              </tr>
+            </thead>
+            <tbody id="candles-preview-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span class="small muted">BacktestLab · Painel Administrativo</span>
+      <span class="small muted mono">Perfil ADMIN obrigatório</span>
+    </div>
+  </footer>
+</body>
+</html>

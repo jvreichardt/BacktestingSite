@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BacktestLab — Simulador de Estratégias de Cripto e Ações</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body data-page="dashboard">
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="/" class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>Backtest<strong>Lab</strong></span>
+      </a>
+
+      <nav class="nav-links" aria-label="Navegação principal">
+        <a href="/" class="nav-link active">Simulador</a>
+        <a href="/admin.html" class="nav-link">Painel Admin</a>
+      </nav>
+
+      <div id="user-controls" class="user-controls">
+        <span class="muted small">Verificando sessão...</span>
+      </div>
+    </div>
+  </header>
+
+  <section class="ticker-bar" aria-label="Ativos disponíveis">
+    <div class="container ticker-inner" id="ticker-strip">
+      <span class="muted small">Carregando ativos...</span>
+    </div>
+  </section>
+
+  <main class="container main-content">
+    <div id="alert-box" class="alert hidden" role="alert" aria-live="polite"></div>
+
+    <!-- Tela de Autenticação -->
+    <section id="auth-section" class="auth-layout hidden" aria-label="Autenticação">
+      <article class="hero-copy">
+        <span class="eyebrow">SIMULADOR HISTÓRICO · CRIPTO &amp; AÇÕES</span>
+        <h1>Valide estratégias de mercado com dados históricos antes de arriscar capital.</h1>
+        <p class="lead">
+          Compare <strong>SMA</strong>, <strong>RSI</strong> e <strong>DCA</strong> contra <strong>Buy &amp; Hold</strong>
+          em 2 anos de histórico diário de BTC, ETH, SPY e AAPL — e exporte a série temporal em JSON limpo para seus vídeos.
+        </p>
+
+        <div class="feature-grid">
+          <div class="feature-item">
+            <span class="mono accent">01</span>
+            <h3>Curva vs. Buy &amp; Hold</h3>
+            <p>Visualize ROI, Saldo Final, Drawdown Máximo e sinais de entrada e saída dia a dia.</p>
+          </div>
+          <div class="feature-item">
+            <span class="mono accent">02</span>
+            <h3>Export JSON (Remotion)</h3>
+            <p>Baixe métricas e série temporal estruturadas com um clique para gráficos animados.</p>
+          </div>
+        </div>
+      </article>
+
+      <article class="card auth-card">
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab active" data-auth-tab="login" role="tab" aria-selected="true">Entrar</button>
+          <button type="button" class="tab" data-auth-tab="register" role="tab" aria-selected="false">Criar Conta</button>
+        </div>
+
+        <form id="login-form" class="form-stack">
+          <div class="field">
+            <label for="login-email">E-mail</label>
+            <input id="login-email" name="email" type="email" required autocomplete="email" placeholder="voce@exemplo.com" />
+          </div>
+          <div class="field">
+            <label for="login-password">Senha</label>
+            <input id="login-password" name="password" type="password" required autocomplete="current-password" placeholder="Sua senha" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-full">Entrar no Simulador</button>
+
+          <div class="demo-box">
+            <span class="small muted">Acesso rápido (contas do seed):</span>
+            <div class="demo-actions">
+              <button type="button" class="btn btn-ghost btn-sm" data-demo-login="user">Conta USER</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-demo-login="admin">Conta ADMIN</button>
+            </div>
+          </div>
+        </form>
+
+        <form id="register-form" class="form-stack hidden">
+          <div class="field">
+            <label for="reg-name">Nome</label>
+            <input id="reg-name" name="name" type="text" required minlength="2" placeholder="Seu nome" />
+          </div>
+          <div class="field">
+            <label for="reg-email">E-mail</label>
+            <input id="reg-email" name="email" type="email" required autocomplete="email" placeholder="voce@exemplo.com" />
+          </div>
+          <div class="field">
+            <label for="reg-password">Senha (mínimo 6 caracteres)</label>
+            <input id="reg-password" name="password" type="password" required minlength="6" autocomplete="new-password" placeholder="Crie uma senha" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-full">Criar Conta</button>
+        </form>
+      </article>
+    </section>
+
+    <!-- Dashboard Principal -->
+    <div id="dashboard-section" class="dashboard-stack hidden">
+      <!-- KPIs -->
+      <section class="kpi-grid" aria-label="Indicadores do backtest">
+        <article class="card kpi-card">
+          <span class="kpi-label">ROI da Estratégia</span>
+          <strong id="kpi-roi" class="kpi-value mono">—</strong>
+          <span id="kpi-vs-bh" class="kpi-sub muted">Rode uma simulação para comparar</span>
+        </article>
+        <article class="card kpi-card">
+          <span class="kpi-label">Saldo Final</span>
+          <strong id="kpi-final" class="kpi-value mono">—</strong>
+          <span id="kpi-initial" class="kpi-sub muted">Capital inicial: —</span>
+        </article>
+        <article class="card kpi-card">
+          <span class="kpi-label">Max Drawdown</span>
+          <strong id="kpi-drawdown" class="kpi-value mono">—</strong>
+          <span class="kpi-sub muted">Maior queda topo ao fundo</span>
+        </article>
+        <article class="card kpi-card">
+          <span class="kpi-label">Operações (Trades)</span>
+          <strong id="kpi-trades" class="kpi-value mono">—</strong>
+          <span id="kpi-bh-roi" class="kpi-sub muted">Buy &amp; Hold: —</span>
+        </article>
+      </section>
+
+      <!-- Gráfico Principal -->
+      <section class="card chart-card" aria-label="Gráfico de evolução patrimonial">
+        <div class="card-header">
+          <div>
+            <h2 id="chart-title">Curva de Patrimônio — Estratégia vs. Buy &amp; Hold</h2>
+            <p id="chart-subtitle" class="muted small">Selecione uma estratégia e um ativo abaixo para iniciar.</p>
+          </div>
+          <div class="header-actions">
+            <button type="button" id="btn-copy-json" class="btn btn-ghost btn-sm" disabled>Copiar JSON</button>
+            <button type="button" id="btn-export-json" class="btn btn-accent btn-sm" disabled>Exportar JSON</button>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="equity-chart"></canvas>
+          <div id="chart-empty" class="chart-empty">
+            <p>Nenhum backtest carregado no gráfico.</p>
+            <span class="small muted">Execute uma nova simulação ou clique em um item do histórico abaixo.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Simulador + Estratégias -->
+      <div class="workspace-grid">
+        <section class="card" aria-label="Executar backtest">
+          <div class="card-header">
+            <div>
+              <h2>Executar Simulação</h2>
+              <p class="small muted">Aplica a estratégia escolhida sobre os candles históricos do banco.</p>
+            </div>
+          </div>
+
+          <form id="backtest-form" class="form-stack">
+            <div class="field">
+              <label for="bt-strategy">Estratégia</label>
+              <select id="bt-strategy" name="strategyId" required></select>
+            </div>
+
+            <div class="field">
+              <label for="bt-asset">Ativo</label>
+              <select id="bt-asset" name="assetId" required></select>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="bt-start">Data Inicial</label>
+                <input id="bt-start" name="startDate" type="date" value="2024-01-01" required />
+              </div>
+              <div class="field">
+                <label for="bt-end">Data Final</label>
+                <input id="bt-end" name="endDate" type="date" value="2025-12-31" required />
+              </div>
+            </div>
+
+            <div class="preset-row">
+              <span class="small muted">Período rápido:</span>
+              <button type="button" class="pill-btn" data-range="6m">Últimos 6M</button>
+              <button type="button" class="pill-btn" data-range="1y">Último 1A</button>
+              <button type="button" class="pill-btn" data-range="2y">2 Anos (Total)</button>
+            </div>
+
+            <div class="field">
+              <label for="bt-capital">Capital Inicial (USD)</label>
+              <input id="bt-capital" name="initialCapital" type="number" step="0.01" min="1" value="10000" required />
+            </div>
+
+            <button type="submit" id="btn-run-backtest" class="btn btn-primary btn-full">
+              Rodar Backtest
+            </button>
+          </form>
+        </section>
+
+        <section class="card" aria-label="Gerenciar estratégias">
+          <div class="card-header">
+            <div>
+              <h2>Minhas Estratégias</h2>
+              <p class="small muted">Crie, edite ou remova estratégias SMA, RSI e DCA.</p>
+            </div>
+            <button type="button" id="btn-new-strategy" class="btn btn-ghost btn-sm">+ Nova Estratégia</button>
+          </div>
+
+          <form id="strategy-form" class="strategy-editor hidden">
+            <input type="hidden" id="strat-id" />
+            <div class="editor-head">
+              <strong id="strat-form-title">Nova Estratégia</strong>
+              <button type="button" id="btn-cancel-strategy" class="btn-link small">Cancelar</button>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="strat-name">Nome</label>
+                <input id="strat-name" type="text" required minlength="2" maxlength="120" placeholder="Ex.: SMA 7/25 Tendência" />
+              </div>
+              <div class="field">
+                <label for="strat-type">Tipo</label>
+                <select id="strat-type">
+                  <option value="SMA">SMA (Médias Móveis)</option>
+                  <option value="RSI">RSI (Força Relativa)</option>
+                  <option value="DCA">DCA (Aporte Recorrente)</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="params-sma" class="field-row">
+              <div class="field">
+                <label for="param-short">Média Curta (dias)</label>
+                <input id="param-short" type="number" value="9" min="2" max="200" />
+              </div>
+              <div class="field">
+                <label for="param-long">Média Longa (dias)</label>
+                <input id="param-long" type="number" value="21" min="3" max="365" />
+              </div>
+            </div>
+
+            <div id="params-rsi" class="field-row-3 hidden">
+              <div class="field">
+                <label for="param-period">Período RSI</label>
+                <input id="param-period" type="number" value="14" min="2" max="100" />
+              </div>
+              <div class="field">
+                <label for="param-oversold">Compra (&lt; X)</label>
+                <input id="param-oversold" type="number" value="30" min="1" max="99" />
+              </div>
+              <div class="field">
+                <label for="param-overbought">Venda (&gt; Y)</label>
+                <input id="param-overbought" type="number" value="70" min="1" max="99" />
+              </div>
+            </div>
+
+            <div id="params-dca" class="field-row hidden">
+              <div class="field">
+                <label for="param-interval">Aporte a cada (dias)</label>
+                <input id="param-interval" type="number" value="7" min="1" max="365" />
+              </div>
+              <div class="field">
+                <label for="param-amount">Valor por aporte (USD)</label>
+                <input id="param-amount" type="number" step="0.01" value="250" min="1" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="strat-desc">Descrição (opcional)</label>
+              <input id="strat-desc" type="text" placeholder="Resumo curto da tese da estratégia" />
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-sm">Salvar Estratégia</button>
+          </form>
+
+          <ul id="strategy-list" class="strategy-list"></ul>
+        </section>
+      </div>
+
+      <!-- Histórico de Backtests -->
+      <section class="card" aria-label="Histórico de backtests">
+        <div class="card-header">
+          <div>
+            <h2>Histórico de Simulações</h2>
+            <p class="small muted">Clique em qualquer linha para recarregar o gráfico ou exportar para vídeo.</p>
+          </div>
+          <span id="history-count" class="badge mono">0 registros</span>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Ativo</th>
+                <th>Estratégia</th>
+                <th>Período</th>
+                <th class="num">Saldo Final</th>
+                <th class="num">ROI</th>
+                <th class="num">Buy &amp; Hold</th>
+                <th class="num">Drawdown</th>
+                <th class="num">Trades</th>
+                <th class="actions-col">Ações</th>
+              </tr>
+            </thead>
+            <tbody id="backtests-tbody">
+              <tr><td colspan="9" class="muted center">Nenhuma simulação registrada ainda.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span class="small muted">BacktestLab · Desenvolvimento Web I (A2)</span>
+      <span class="small muted mono">Node.js · Express · PostgreSQL · Chart.js</span>
+    </div>
+  </footer>
+</body>
+</html>
