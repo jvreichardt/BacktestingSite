@@ -7,9 +7,13 @@ const { Pool } = pg;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dbDir = path.resolve(__dirname, '../database');
 
+const useSsl =
+  process.env.DATABASE_SSL === 'true' ||
+  Boolean(process.env.DATABASE_URL?.includes('sslmode=require'));
+
 export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false,
+  ssl: useSsl ? { rejectUnauthorized: false } : false,
 });
 
 export function query(text, params) {

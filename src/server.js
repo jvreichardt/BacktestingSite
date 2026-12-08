@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import fs from 'node:fs';
+import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -13,6 +15,7 @@ const PORT = Number(process.env.PORT) || 3000;
 
 export const app = express();
 
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 app.use(express.static(publicDir));
@@ -57,9 +60,22 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   initDb()
     .then(() => {
-      app.listen(PORT, () => {
-        console.log(`Servidor rodando em http://localhost:${PORT}`);
-      });
+      const keyPath = process.env.TLS_KEY_PATH;
+      const certPath = process.env.TLS_CERT_PATH;
+
+      if (keyPath && certPath) {
+        const credentials = {
+          key: fs.readFileSync(keyPath),
+          cert: fs.readFileSync(certPath),
+        };
+        https.createServer(credentials, app).listen(PORT, () => {
+          console.log(`Servidor HTTPS rodando em https://localhost:${PORT}`);
+        });
+      } else {
+        app.listen(PORT, () => {
+          console.log(`Servidor rodando em http://localhost:${PORT}`);
+        });
+      }
     })
     .catch((err) => {
       console.error('Falha ao inicializar o banco de dados:', err);

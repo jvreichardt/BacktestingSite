@@ -7,11 +7,16 @@ const COOKIE_NAME = 'token';
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-backtesting-a2';
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-function getCookieOptions() {
+function getCookieOptions(req) {
+  const isHttps =
+    process.env.COOKIE_SECURE === 'true' ||
+    Boolean(req?.secure) ||
+    req?.headers?.['x-forwarded-proto'] === 'https';
+
   return {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production' || process.env.COOKIE_SECURE === 'true',
+    secure: isHttps,
     maxAge: TOKEN_TTL_MS,
     path: '/',
   };
@@ -96,7 +101,7 @@ authRouter.post('/register', async (req, res, next) => {
     const user = result.rows[0];
     const token = signToken(user);
 
-    res.cookie(COOKIE_NAME, token, getCookieOptions());
+    res.cookie(COOKIE_NAME, token, getCookieOptions(req));
     return res.status(201).json({ user });
   } catch (err) {
     if (err.code === '23505') {
@@ -139,15 +144,15 @@ authRouter.post('/login', async (req, res, next) => {
     };
     const token = signToken(user);
 
-    res.cookie(COOKIE_NAME, token, getCookieOptions());
+    res.cookie(COOKIE_NAME, token, getCookieOptions(req));
     return res.status(200).json({ user });
   } catch (err) {
     return next(err);
   }
 });
 
-authRouter.post('/logout', (_req, res) => {
-  const { maxAge, ...clearOptions } = getCookieOptions();
+authRouter.post('/logout', (req, res) => {
+  const { maxAge, ...clearOptions } = getCookieOptions(req);
   res.clearCookie(COOKIE_NAME, clearOptions);
   return res.status(204).end();
 });
