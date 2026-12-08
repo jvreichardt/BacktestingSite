@@ -1,39 +1,95 @@
-# BacktestLab — Simulador de Backtesting de Cripto e Ações
+# BacktestLab
 
-Aplicação web full-stack para simular, comparar e exportar estratégias de investimento (**SMA**, **RSI** e **DCA**) frente ao benchmark **Buy & Hold** sobre dados históricos diários de criptomoedas e ações (`BTC`, `ETH`, `SPY`, `AAPL`).
+Aplicação web de backtesting de estratégias de investimento (**SMA**, **RSI** e **DCA**) comparadas ao **Buy & Hold**, usando histórico diário de criptomoedas e ações (`BTC`, `ETH`, `SPY` e `AAPL`).
 
-Desenvolvido para a avaliação **A2 de Desenvolvimento Web I** e estruturado como ferramenta real de validação de estratégias e exportação de séries temporais em JSON para vídeos (Remotion).
+O projeto foi desenvolvido para a disciplina de **Desenvolvimento Web I (A2)** e também serve como ferramenta para testar estratégias e exportar os resultados em JSON para gerar gráficos em vídeo (Remotion).
+
+**Deploy (HTTPS):** _adicione aqui a URL após publicar no Render/Railway_
 
 ---
 
-## Stack e Arquitetura Enxuta
+## Pré-requisitos
 
-- **Backend:** Node.js (ESM) + Express 4 + `pg` (SQL puro, sem ORM) + `bcryptjs` + `jsonwebtoken` + `cookie-parser`
-- **Banco de Dados:** PostgreSQL 16 (`database/schema.sql` e `database/seed.sql`)
-- **Frontend:** HTML5 semântico, CSS3 responsivo (Editorial Dark Data Dashboard) e JavaScript puro com `fetch` e `Chart.js` via CDN
-- **Testes:** `node:test` nativo em `tests/api.test.js`
-- **Infraestrutura:** Docker + Docker Compose e suporte a HTTPS (certificado local ou proxy reverso/PaaS)
+Antes de rodar o projeto localmente, tenha instalado na máquina:
 
-### Estrutura do Repositório
+- **Git** — para clonar o repositório.
+- **Docker Desktop** (com `docker compose`) — sobe automaticamente a aplicação Node.js e o banco PostgreSQL.
+- **Node.js 20+** _(opcional)_ — necessário apenas se você quiser executar os testes automatizados (`npm test`) direto no seu terminal.
+
+---
+
+## Como rodar o projeto
+
+1. Clone o repositório e entre na pasta:
+
+```bash
+git clone https://github.com/jvreichardt/BacktestingSite.git
+cd BacktestingSite
+```
+
+2. Suba a aplicação e o banco PostgreSQL com Docker Compose:
+
+```bash
+docker compose up --build
+```
+
+Na inicialização, o servidor espera o PostgreSQL ficar pronto e executa automaticamente `database/schema.sql` (criação das tabelas) e `database/seed.sql` (carga inicial de usuários, ativos, 2 anos de candles diários e estratégias de exemplo).
+
+3. Acesse no navegador: **http://localhost:3000**
+
+Para derrubar os containers quando terminar:
+
+```bash
+docker compose down
+```
+
+### Contas de exemplo (já criadas no seed)
+
+| Perfil | E-mail | Senha | O que pode fazer |
+| --- | --- | --- | --- |
+| `USER` | `user@backtest.local` | `User123!` | Criar/editar/excluir suas estratégias, rodar backtests e exportar JSON |
+| `ADMIN` | `admin@backtest.local` | `Admin123!` | Tudo do `USER` + gerenciar ativos e candles em `/admin.html` |
+
+---
+
+## Rodando os testes automatizados
+
+Com o banco do Docker rodando (`docker compose up -d db`), instale as dependências e execute os testes nativos (`node:test`):
+
+```bash
+npm install
+npm test
+```
+
+O arquivo `tests/api.test.js` testa o motor matemático das estratégias (`SMA`, `RSI` e `DCA`) e os principais fluxos da API REST contra o PostgreSQL, cobrindo os códigos `200`, `201`, `204`, `400`, `401`, `403`, `404` e `409`. Todos os dados criados durante o teste são removidos ao final.
+
+---
+
+## Stack e estrutura do projeto
+
+- **Backend:** Node.js (ESM), Express, `pg` (SQL puro), `bcryptjs`, `jsonwebtoken` e `cookie-parser`
+- **Banco de dados:** PostgreSQL 16
+- **Frontend:** HTML5 semântico, CSS3 responsivo e JavaScript puro (`fetch` + `Chart.js` via CDN)
+- **Testes:** `node:test` nativo
 
 ```text
 BacktestingSite/
 ├── src/
-│   ├── server.js      # Servidor Express/HTTPS, arquivos estáticos e handler global (404/500)
-│   ├── db.js          # Pool pg + inicialização automática de schema.sql e seed.sql
-│   ├── auth.js        # Cadastro, login, logout, hash bcrypt, JWT em cookie HttpOnly e middlewares 401/403
-│   ├── backtest.js    # Motor matemático puro (SMA, RSI, DCA vs. Buy & Hold, ROI e Max Drawdown)
-│   └── routes.js      # Rotas REST com validação no servidor e queries SQL diretas
+│   ├── server.js      # Configuração do Express, arquivos estáticos e tratamento de erros (400/404/500)
+│   ├── db.js          # Pool de conexão com PostgreSQL e inicialização de schema.sql + seed.sql
+│   ├── auth.js        # Cadastro, login, logout, hash bcrypt, cookie HttpOnly e middlewares 401/403
+│   ├── backtest.js    # Cálculo das estratégias SMA, RSI e DCA vs. Buy & Hold
+│   └── routes.js      # Rotas REST com validação dos dados e queries SQL
 ├── public/
-│   ├── index.html     # Simulador principal, KPIs, gráfico Chart.js, estratégias e histórico
-│   ├── admin.html     # Painel administrativo de ativos e candles históricos
-│   ├── styles.css     # Visual Editorial Dark (#0B0F17, tabular-nums, responsivo)
-│   └── app.js         # Consumo da API via fetch, atualização do DOM e gráficos
+│   ├── index.html     # Tela principal (login, KPIs, gráfico, simulador, estratégias e histórico)
+│   ├── admin.html     # Painel administrativo de ativos e candles
+│   ├── styles.css     # Estilos responsivos (tema dark)
+│   └── app.js         # Chamadas fetch, manipulação do DOM e gráfico Chart.js
 ├── database/
-│   ├── schema.sql     # Criação das 5 tabelas, constraints UNIQUE e índices
-│   └── seed.sql       # Seed idempotente: 2 usuários, 4 ativos, 2 anos de candles e 3 estratégias
+│   ├── schema.sql     # Definição das tabelas e índices
+│   └── seed.sql       # Dados iniciais (2 anos de candles diários para BTC, ETH, SPY e AAPL)
 ├── tests/
-│   └── api.test.js    # Testes unitários do motor e testes de integração da API REST
+│   └── api.test.js    # Testes unitários e de integração da API
 ├── Dockerfile
 ├── docker-compose.yml
 └── .env.example
@@ -41,149 +97,65 @@ BacktestingSite/
 
 ---
 
-## Banco de Dados
+## Banco de dados
 
-O PostgreSQL é inicializado automaticamente ao subir a aplicação (`initDb()` em `src/db.js`), executando `schema.sql` e `seed.sql` de forma idempotente (`ON CONFLICT DO NOTHING`):
+O banco possui 5 tabelas relacionais:
 
-| Tabela | Descrição |
-| --- | --- |
-| `users` | Usuários (`name`, `email` único, `password_hash` bcrypt, `role`: `USER` ou `ADMIN`) |
-| `assets` | Ativos negociáveis (`ticker` único, `name`, `market`: `CRYPTO`/`STOCK`, `currency`) |
-| `candles` | Cotações diárias OHLCV (`asset_id`, `date` único por ativo, `open`, `high`, `low`, `close`, `volume`) |
-| `strategies` | Estratégias por usuário (`user_id` + `name` único, `type`: `SMA`/`RSI`/`DCA`, `params` JSONB) |
-| `backtests` | Resultados salvos (métricas comparativas + `equity_curve` JSONB) |
+- `users`: contas de usuário com senha em hash `bcryptjs` e coluna `role` (`USER` ou `ADMIN`).
+- `assets`: ativos disponíveis (`ticker` único, nome, mercado `CRYPTO`/`STOCK` e moeda).
+- `candles`: preços diários (`open`, `high`, `low`, `close`, `volume`) com chave única por `(asset_id, date)`.
+- `strategies`: estratégias cadastradas por usuário (`SMA`, `RSI`, `DCA`) com parâmetros em `JSONB` e nome único por usuário.
+- `backtests`: histórico de simulações com ROI, saldo final, comparação com Buy & Hold, drawdown máximo, total de trades e a curva diária (`equity_curve`) em `JSONB`.
 
-**Dados offline garantidos:** o `seed.sql` gera **2 anos de histórico diário** (`2024-01-01` a `2025-12-31`) para `BTC` e `ETH` (7 dias/semana) e `SPY` e `AAPL` (dias úteis), eliminando dependência de API externa durante apresentações ao vivo.
+Os 2 anos de candles (`2024-01-01` a `2025-12-31`) ficam gravados diretamente no `seed.sql` (7 dias por semana para cripto e dias úteis para ações), evitando que a aplicação dependa de API externa fora do ar ou limite de requisições.
 
 ---
 
-## Como Executar com Docker Compose
+## Autenticação e controle de acesso
 
-```bash
-docker compose up --build
-```
-
-A aplicação ficará disponível em **http://localhost:3000** (e o PostgreSQL em `localhost:5432`).
-
-### Contas de Exemplo (Seed)
-
-| Perfil | E-mail | Senha | Permissões |
-| --- | --- | --- | --- |
-| `USER` | `user@backtest.local` | `User123!` | CRUD das próprias estratégias, rodar/exportar/excluir seus backtests |
-| `ADMIN` | `admin@backtest.local` | `Admin123!` | Tudo do `USER` + CRUD de ativos e candles em `/admin.html` |
+- As senhas são armazenadas com hash `bcryptjs` (custo 10), nunca em texto puro.
+- No login ou cadastro, o servidor assina um JWT e envia em um cookie `HttpOnly` (`SameSite=Lax`, com `Secure` ativo automaticamente em HTTPS).
+- Rotas protegidas exigem o middleware `requireAuth` (retorna `401` sem sessão válida).
+- Rotas de gestão de ativos/candles exigem `requireAdmin` (retorna `403` para contas `USER`), e estratégias/backtests validam se o recurso pertence ao usuário autenticado (`403`).
 
 ---
 
-## Testes Automatizados
-
-Com o banco do Docker rodando (`docker compose up -d db`), execute a suíte completa (`node:test`):
-
-```bash
-npm test
-```
-
-A suíte em `tests/api.test.js` valida o motor matemático (`SMA`, `RSI`, `DCA`) e todos os fluxos da API REST, incluindo os códigos de status `200`, `201`, `204`, `400`, `401`, `403`, `404` e `409`, removendo os registros temporários ao final.
-
----
-
-## Endpoints da API REST
+## Endpoints da API
 
 ### Saúde e Autenticação
-
-| Método | Rota | Acesso | Códigos | Descrição |
-| --- | --- | --- | --- | --- |
-| `GET` | `/api/health` | Público | `200`, `500` | Status da aplicação e contagem de registros no banco |
-| `POST` | `/api/auth/register` | Público | `201`, `400`, `409` | Cadastra usuário `USER` com hash `bcryptjs` e cookie `HttpOnly` |
-| `POST` | `/api/auth/login` | Público | `200`, `400`, `401` | Autentica credenciais e emite JWT em cookie `HttpOnly` |
-| `POST` | `/api/auth/logout` | Público | `204` | Remove o cookie de sessão |
-| `GET` | `/api/auth/me` | Autenticado | `200`, `401` | Retorna o perfil do usuário logado |
+- `GET /api/health` — verifica conexão com o PostgreSQL (`200`, `500`)
+- `POST /api/auth/register` — cria conta `USER` (`201`, `400`, `409`)
+- `POST /api/auth/login` — autentica e grava cookie `HttpOnly` (`200`, `400`, `401`)
+- `POST /api/auth/logout` — limpa o cookie de sessão (`204`)
+- `GET /api/auth/me` — retorna o usuário autenticado (`200`, `401`)
 
 ### Ativos e Candles
-
-| Método | Rota | Acesso | Códigos | Descrição |
-| --- | --- | --- | --- | --- |
-| `GET` | `/api/assets` | Público | `200` | Lista ativos com quantidade de candles e último fechamento |
-| `GET` | `/api/assets/:id/candles` | Público | `200`, `400`, `404` | Lista série histórica OHLCV (aceita `?startDate=&endDate=`) |
-| `POST` | `/api/assets` | `ADMIN` | `201`, `400`, `401`, `403`, `409` | Cria novo ativo |
-| `PUT` | `/api/assets/:id` | `ADMIN` | `200`, `400`, `401`, `403`, `404`, `409` | Atualiza dados de um ativo |
-| `DELETE` | `/api/assets/:id` | `ADMIN` | `204`, `400`, `401`, `403`, `404` | Remove ativo e candles vinculados |
-| `POST` | `/api/assets/:id/candles` | `ADMIN` | `201`, `400`, `401`, `403`, `404` | Insere ou atualiza candle(s) diário(s) validando OHLC |
+- `GET /api/assets` — lista ativos com resumo do histórico (`200`)
+- `GET /api/assets/:id/candles` — retorna candles do ativo com filtro opcional `?startDate=&endDate=` (`200`, `400`, `404`)
+- `POST /api/assets` — cria ativo, apenas `ADMIN` (`201`, `400`, `401`, `403`, `409`)
+- `PUT /api/assets/:id` — atualiza ativo, apenas `ADMIN` (`200`, `400`, `401`, `403`, `404`, `409`)
+- `DELETE /api/assets/:id` — remove ativo, apenas `ADMIN` (`204`, `401`, `403`, `404`)
+- `POST /api/assets/:id/candles` — adiciona ou atualiza candle(s) validando OHLC, apenas `ADMIN` (`201`, `400`, `401`, `403`, `404`)
 
 ### Estratégias e Backtests
-
-| Método | Rota | Acesso | Códigos | Descrição |
-| --- | --- | --- | --- | --- |
-| `GET` | `/api/strategies` | Autenticado | `200`, `401` | Lista estratégias do usuário |
-| `GET` | `/api/strategies/:id` | Dono / `ADMIN` | `200`, `401`, `403`, `404` | Detalhes de uma estratégia |
-| `POST` | `/api/strategies` | Autenticado | `201`, `400`, `401`, `409` | Cria estratégia (`SMA`, `RSI` ou `DCA`) |
-| `PUT` | `/api/strategies/:id` | Dono / `ADMIN` | `200`, `400`, `401`, `403`, `404`, `409` | Edita estratégia |
-| `DELETE` | `/api/strategies/:id` | Dono / `ADMIN` | `204`, `401`, `403`, `404` | Remove estratégia |
-| `GET` | `/api/backtests` | Autenticado | `200`, `401` | Lista histórico de simulações do usuário |
-| `GET` | `/api/backtests/:id` | Dono / `ADMIN` | `200`, `401`, `403`, `404` | Retorna backtest completo com curva diária |
-| `POST` | `/api/backtests` | Autenticado | `201`, `400`, `401`, `403`, `404` | Executa backtest e salva resultado |
-| `GET` | `/api/backtests/:id/export` | Dono / `ADMIN` | `200`, `401`, `403`, `404` | Exporta JSON estruturado para gráficos/vídeos (`?download=1`) |
-| `DELETE` | `/api/backtests/:id` | Dono / `ADMIN` | `204`, `401`, `403`, `404` | Exclui backtest |
-
-### Formato do JSON Exportado (`/api/backtests/:id/export`)
-
-```json
-{
-  "schemaVersion": "1.0",
-  "exportedAt": "2026-12-07T18:00:00.000Z",
-  "backtestId": 1,
-  "asset": { "ticker": "BTC", "name": "Bitcoin", "market": "CRYPTO", "currency": "USD" },
-  "strategy": { "name": "Cruzamento SMA 9/21", "type": "SMA", "params": { "shortPeriod": 9, "longPeriod": 21 } },
-  "period": { "startDate": "2024-01-01", "endDate": "2025-12-31", "dataPoints": 731 },
-  "metrics": {
-    "initialCapital": 10000,
-    "finalBalance": 19840.25,
-    "roiPercent": 98.4,
-    "buyHoldFinal": 21761.32,
-    "buyHoldRoiPercent": 117.61,
-    "outperformancePercent": -19.21,
-    "maxDrawdownPercent": 16.4,
-    "totalTrades": 24
-  },
-  "series": [
-    { "date": "2024-01-01", "price": 42500, "strategy": 10000, "buyHold": 10000, "signal": null }
-  ]
-}
-```
+- `GET /api/strategies` — lista estratégias do usuário (`200`, `401`)
+- `GET /api/strategies/:id` — busca uma estratégia (`200`, `401`, `403`, `404`)
+- `POST /api/strategies` — cria estratégia validando parâmetros (`201`, `400`, `401`, `409`)
+- `PUT /api/strategies/:id` — edita estratégia (`200`, `400`, `401`, `403`, `404`, `409`)
+- `DELETE /api/strategies/:id` — exclui estratégia (`204`, `401`, `403`, `404`)
+- `GET /api/backtests` — lista histórico de backtests do usuário (`200`, `401`)
+- `GET /api/backtests/:id` — retorna um backtest completo com curva diária (`200`, `401`, `403`, `404`)
+- `POST /api/backtests` — executa o backtest e salva no banco (`201`, `400`, `401`, `403`, `404`)
+- `GET /api/backtests/:id/export` — exporta JSON estruturado (`asset`, `strategy`, `period`, `metrics` e `series`) pronto para gráficos/Remotion; aceita `?download=1` (`200`, `401`, `403`, `404`)
+- `DELETE /api/backtests/:id` — exclui backtest (`204`, `401`, `403`, `404`)
 
 ---
 
-## Segurança e Autenticação
+## Variáveis de ambiente
 
-- **Hash de senhas:** `bcryptjs` com salt (custo 10) — nenhuma senha é armazenada ou retornada em texto puro.
-- **Sessão stateless segura:** JWT assinado enviado em cookie `HttpOnly` com `SameSite=Lax` e flag `Secure` habilitada automaticamente em conexões HTTPS (incluindo atrás de proxy reverso via `trust proxy` e `X-Forwarded-Proto`).
-- **Autorização em duas camadas:** rotas administrativas exigem `role === 'ADMIN'` (`403 Forbidden`), e estratégias/backtests verificam a posse `user_id === req.user.id` (`403 Forbidden`).
+Veja [.env.example](.env.example) para referência completa. Em produção (Render/Railway), configure:
 
----
-
-## Acesso via HTTPS e Deploy
-
-O servidor (`src/server.js`) suporta **HTTPS** de duas formas:
-
-### Opção 1 — Deploy público com HTTPS automático (Render / Railway / Fly.io)
-1. Suba o repositório no GitHub e crie um **Web Service** (usando o `Dockerfile` ou `npm start`) + um banco **PostgreSQL** gerenciado.
-2. Configure as variáveis de ambiente:
-   - `DATABASE_URL` (fornecida pelo serviço PostgreSQL)
-   - `DATABASE_SSL=true`
-   - `JWT_SECRET` (chave longa e aleatória)
-   - `NODE_ENV=production`
-3. A plataforma fornece certificado TLS/HTTPS automático; o Express reconhece o proxy via `app.set('trust proxy', 1)` e marca o cookie de sessão como `Secure`.
-
-### Opção 2 — HTTPS local com certificado (`mkcert` ou OpenSSL)
-1. Gere um certificado local na pasta `certs/` (ignorada pelo `.gitignore`):
-   ```bash
-   mkdir -p certs
-   mkcert -key-file certs/localhost-key.pem -cert-file certs/localhost.pem localhost 127.0.0.1
-   ```
-   *(Alternativa com OpenSSL autoassinado: `openssl req -x509 -newkey rsa:2048 -nodes -keyout certs/localhost-key.pem -out certs/localhost.pem -days 365 -subj "/CN=localhost"`)*
-2. Defina no `.env` (ou na linha de comando) com o PostgreSQL rodando:
-   ```env
-   DATABASE_URL=postgres://backtest:backtest123@localhost:5432/backtesting
-   TLS_KEY_PATH=./certs/localhost-key.pem
-   TLS_CERT_PATH=./certs/localhost.pem
-   ```
-3. Inicie com `npm start` e acesse **https://localhost:3000**.
+- `DATABASE_URL` — string de conexão do PostgreSQL
+- `DATABASE_SSL=true` — habilita SSL na conexão com o banco gerenciado
+- `JWT_SECRET` — chave secreta para assinatura dos tokens
+- `NODE_ENV=production`
