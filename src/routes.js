@@ -164,6 +164,9 @@ apiRouter.put('/assets/:id', requireAuth, requireAdmin, async (req, res, next) =
     if (!['CRYPTO', 'STOCK'].includes(market)) {
       return res.status(400).json({ error: 'Mercado inválido. Use CRYPTO ou STOCK' });
     }
+    if (currency.length < 2 || currency.length > 8) {
+      return res.status(400).json({ error: 'Moeda inválida' });
+    }
 
     const result = await query(
       `UPDATE assets
