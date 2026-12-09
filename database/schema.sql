@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS strategies (
   id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   name VARCHAR(120) NOT NULL,
-  type VARCHAR(16) NOT NULL CHECK (type IN ('SMA', 'RSI', 'DCA')),
+  type VARCHAR(20) NOT NULL CHECK (type IN ('SMA_CROSS', 'EMA_CROSS', 'RSI', 'BOLLINGER', 'DONCHIAN', 'DCA')),
   params JSONB NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMP NOT NULL DEFAULT NOW(),
@@ -55,8 +55,19 @@ CREATE TABLE IF NOT EXISTS backtests (
   max_drawdown_percent NUMERIC(10, 2) NOT NULL,
   total_trades INTEGER NOT NULL DEFAULT 0,
   equity_curve JSONB NOT NULL,
+  trades JSONB NOT NULL DEFAULT '[]'::jsonb,
   created_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
+
+-- Migração idempotente para bancos já criados em versões anteriores
+ALTER TABLE strategies ALTER COLUMN type TYPE VARCHAR(20);
+ALTER TABLE strategies DROP CONSTRAINT IF EXISTS strategies_type_check;
+UPDATE strategies SET type = 'SMA_CROSS' WHERE type = 'SMA';
+ALTER TABLE strategies
+  ADD CONSTRAINT strategies_type_check
+  CHECK (type IN ('SMA_CROSS', 'EMA_CROSS', 'RSI', 'BOLLINGER', 'DONCHIAN', 'DCA'));
+
+ALTER TABLE backtests ADD COLUMN IF NOT EXISTS trades JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE INDEX IF NOT EXISTS idx_candles_asset_date ON candles (asset_id, date);
 CREATE INDEX IF NOT EXISTS idx_backtests_user_created ON backtests (user_id, created_at DESC);

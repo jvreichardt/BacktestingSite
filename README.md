@@ -1,10 +1,10 @@
 # BacktestLab
 
-Aplicação web de backtesting de estratégias de investimento (**SMA**, **RSI** e **DCA**) comparadas ao **Buy & Hold**, usando histórico diário de criptomoedas e ações (`BTC`, `ETH`, `SPY` e `AAPL`).
+Aplicação web de backtesting de estratégias de investimento (**SMA_CROSS**, **EMA_CROSS**, **RSI**, **BOLLINGER**, **DONCHIAN** e **DCA**) comparadas ao **Buy & Hold**, usando histórico diário real de criptomoedas e ações (`BTC`, `ETH`, `SOL`, `SPY` e `AAPL`) até dezembro de 2026.
 
-O projeto foi desenvolvido para a disciplina de **Desenvolvimento Web I (A2)** e também serve como ferramenta para testar estratégias e exportar os resultados em JSON para gerar gráficos em vídeo (Remotion).
+O projeto foi desenvolvido para a disciplina de **Desenvolvimento Web I (A2)** e também funciona como ferramenta real para validar estratégias com taxa, stop-loss, gráfico interativo de candles e exportação em JSON para vídeos (Remotion).
 
-**Deploy (HTTPS):** _adicione aqui a URL após publicar no Render/Railway_
+**Deploy (HTTPS):** https://backtestlab-dl9h.onrender.com/
 
 ---
 
@@ -14,7 +14,7 @@ Antes de rodar o projeto localmente, tenha instalado na máquina:
 
 - **Git** — para clonar o repositório.
 - **Docker Desktop** (com `docker compose`) — sobe automaticamente a aplicação Node.js e o banco PostgreSQL.
-- **Node.js 20+** _(opcional)_ — necessário apenas se você quiser executar os testes automatizados (`npm test`) direto no seu terminal.
+- **Node.js 20+** _(opcional)_ — necessário para rodar os testes automatizados (`npm test`) ou atualizar o `seed.sql` com o script gerador.
 
 ---
 
@@ -33,7 +33,7 @@ cd BacktestingSite
 docker compose up --build
 ```
 
-Na inicialização, o servidor espera o PostgreSQL ficar pronto e executa automaticamente `database/schema.sql` (criação das tabelas) e `database/seed.sql` (carga inicial de usuários, ativos, 2 anos de candles diários e estratégias de exemplo).
+Na inicialização, o servidor espera o PostgreSQL ficar pronto e executa automaticamente `database/schema.sql` (tabelas e migrações idempotentes) e `database/seed.sql` (usuários, 5 ativos, ~5.000 candles diários reais até dez/2026 e 6 estratégias de exemplo).
 
 3. Acesse no navegador: **http://localhost:3000**
 
@@ -48,7 +48,7 @@ docker compose down
 | Perfil | E-mail | Senha | O que pode fazer |
 | --- | --- | --- | --- |
 | `USER` | `user@backtest.local` | `User123!` | Criar/editar/excluir suas estratégias, rodar backtests e exportar JSON |
-| `ADMIN` | `admin@backtest.local` | `Admin123!` | Tudo do `USER` + gerenciar ativos e candles em `/admin.html` |
+| `ADMIN` | `admin@backtest.local` | `Admin123!` | Tudo do `USER` + gerenciar ativos, sincronizar candles reais e editar histórico em `/admin.html` |
 
 ---
 
@@ -61,7 +61,7 @@ npm install
 npm test
 ```
 
-O arquivo `tests/api.test.js` testa o motor matemático das estratégias (`SMA`, `RSI` e `DCA`) e os principais fluxos da API REST contra o PostgreSQL, cobrindo os códigos `200`, `201`, `204`, `400`, `401`, `403`, `404` e `409`. Todos os dados criados durante o teste são removidos ao final.
+O arquivo `tests/api.test.js` testa as 6 estratégias, taxas, stop-loss, trades/markers e todos os fluxos da API REST contra o PostgreSQL (`200`, `201`, `204`, `400`, `401`, `403`, `404` e `409`), sem depender de rede externa.
 
 ---
 
@@ -69,25 +69,27 @@ O arquivo `tests/api.test.js` testa o motor matemático das estratégias (`SMA`,
 
 - **Backend:** Node.js (ESM), Express, `pg` (SQL puro), `bcryptjs`, `jsonwebtoken` e `cookie-parser`
 - **Banco de dados:** PostgreSQL 16
-- **Frontend:** HTML5 semântico, CSS3 responsivo e JavaScript puro (`fetch` + `Chart.js` via CDN)
+- **Frontend:** HTML5 semântico, CSS3 responsivo e JavaScript puro (`fetch` + **TradingView Lightweight Charts v4.2.0** via CDN)
 - **Testes:** `node:test` nativo
 
 ```text
 BacktestingSite/
 ├── src/
-│   ├── server.js      # Configuração do Express, arquivos estáticos e tratamento de erros (400/404/500)
+│   ├── server.js      # Configuração do Express, trust proxy, arquivos estáticos e tratamento de erros (400/404/500)
 │   ├── db.js          # Pool de conexão com PostgreSQL e inicialização de schema.sql + seed.sql
 │   ├── auth.js        # Cadastro, login, logout, hash bcrypt, cookie HttpOnly e middlewares 401/403
-│   ├── backtest.js    # Cálculo das estratégias SMA, RSI e DCA vs. Buy & Hold
-│   └── routes.js      # Rotas REST com validação dos dados e queries SQL
+│   ├── backtest.js    # Motor puro das 6 estratégias (SMA, EMA, RSI, Bollinger, Donchian, DCA), taxas e stop-loss
+│   └── routes.js      # Rotas REST com validação no servidor, sync de candles e queries SQL
 ├── public/
-│   ├── index.html     # Tela principal (login, KPIs, gráfico, simulador, estratégias e histórico)
-│   ├── admin.html     # Painel administrativo de ativos e candles
-│   ├── styles.css     # Estilos responsivos (tema dark)
-│   └── app.js         # Chamadas fetch, manipulação do DOM e gráfico Chart.js
+│   ├── index.html     # Workspace lado a lado: simulador guiado, quadro explicativo, KPIs e 3 abas interativas
+│   ├── admin.html     # Painel administrativo de ativos, botão de sincronização real e inserção manual de candle
+│   ├── styles.css     # Estilos responsivos (tema dark, Inter + JetBrains Mono)
+│   └── app.js         # Chamadas fetch, DOM e gráficos interativos com Lightweight Charts v4.2.0
 ├── database/
-│   ├── schema.sql     # Definição das tabelas e índices
-│   └── seed.sql       # Dados iniciais (2 anos de candles diários para BTC, ETH, SPY e AAPL)
+│   ├── schema.sql     # Definição das 5 tabelas e índices
+│   └── seed.sql       # Dados reais (~1.000 candles/ativo até dez/2026) com ON CONFLICT DO NOTHING
+├── scripts/
+│   └── generate-seed.mjs # Script pontual para regenerar o seed.sql com dados reais (Binance Vision / Yahoo)
 ├── tests/
 │   └── api.test.js    # Testes unitários e de integração da API
 ├── Dockerfile
@@ -97,63 +99,63 @@ BacktestingSite/
 
 ---
 
-## Banco de dados
+## Banco de dados e dados reais offline
 
 O banco possui 5 tabelas relacionais:
 
-- `users`: contas de usuário com senha em hash `bcryptjs` e coluna `role` (`USER` ou `ADMIN`).
-- `assets`: ativos disponíveis (`ticker` único, nome, mercado `CRYPTO`/`STOCK` e moeda).
-- `candles`: preços diários (`open`, `high`, `low`, `close`, `volume`) com chave única por `(asset_id, date)`.
-- `strategies`: estratégias cadastradas por usuário (`SMA`, `RSI`, `DCA`) com parâmetros em `JSONB` e nome único por usuário.
-- `backtests`: histórico de simulações com ROI, saldo final, comparação com Buy & Hold, drawdown máximo, total de trades e a curva diária (`equity_curve`) em `JSONB`.
+- `users`: contas com senha em hash `bcryptjs` e perfil `role` (`USER` ou `ADMIN`).
+- `assets`: ativos (`BTC`, `ETH`, `SOL`, `SPY`, `AAPL`) com `ticker` único, mercado (`CRYPTO`/`STOCK`) e moeda.
+- `candles`: preços diários reais (`open`, `high`, `low`, `close`, `volume`) com chave única `(asset_id, date)`.
+- `strategies`: estratégias por usuário (`SMA_CROSS`, `EMA_CROSS`, `RSI`, `BOLLINGER`, `DONCHIAN`, `DCA`) com parâmetros + `feePercent` e `stopLossPercent` em `JSONB`.
+- `backtests`: simulações salvas com métricas, `equity_curve` e `trades` em `JSONB`.
 
-Os 2 anos de candles (`2024-01-01` a `2025-12-31`) ficam gravados diretamente no `seed.sql` (7 dias por semana para cripto e dias úteis para ações), evitando que a aplicação dependa de API externa fora do ar ou limite de requisições.
+Os candles reais já ficam gravados no `seed.sql` (gerado via `scripts/generate-seed.mjs`), garantindo que a aplicação nunca falhe se uma API externa estiver indisponível — e o perfil `ADMIN` ainda pode atualizar o histórico sob demanda clicando em **Sincronizar Histórico Real**.
 
 ---
 
 ## Autenticação e controle de acesso
 
-- As senhas são armazenadas com hash `bcryptjs` (custo 10), nunca em texto puro.
-- No login ou cadastro, o servidor assina um JWT e envia em um cookie `HttpOnly` (`SameSite=Lax`, com `Secure` ativo automaticamente em HTTPS).
-- Rotas protegidas exigem o middleware `requireAuth` (retorna `401` sem sessão válida).
-- Rotas de gestão de ativos/candles exigem `requireAdmin` (retorna `403` para contas `USER`), e estratégias/backtests validam se o recurso pertence ao usuário autenticado (`403`).
+- Senhas salvas com hash `bcryptjs` (custo 10), nunca em texto puro.
+- Login e cadastro emitem JWT em cookie `HttpOnly` (`SameSite=Lax`, com `Secure` automático em HTTPS via `trust proxy`).
+- Rotas protegidas exigem `requireAuth` (`401`), rotas administrativas exigem `requireAdmin` (`403`) e estratégias/backtests validam a posse `user_id === req.user.id` (`403`).
 
 ---
 
 ## Endpoints da API
 
 ### Saúde e Autenticação
-- `GET /api/health` — verifica conexão com o PostgreSQL (`200`, `500`)
+- `GET /api/health` — verifica conexão com o PostgreSQL e contagens (`200`, `500`)
 - `POST /api/auth/register` — cria conta `USER` (`201`, `400`, `409`)
 - `POST /api/auth/login` — autentica e grava cookie `HttpOnly` (`200`, `400`, `401`)
 - `POST /api/auth/logout` — limpa o cookie de sessão (`204`)
 - `GET /api/auth/me` — retorna o usuário autenticado (`200`, `401`)
 
 ### Ativos e Candles
-- `GET /api/assets` — lista ativos com resumo do histórico (`200`)
-- `GET /api/assets/:id/candles` — retorna candles do ativo com filtro opcional `?startDate=&endDate=` (`200`, `400`, `404`)
+- `GET /api/assets` — lista ativos com último preço e data do último candle (`200`)
+- `GET /api/assets/:id/candles` — retorna candles OHLCV com filtro `?startDate=&endDate=` (`200`, `400`, `404`)
 - `POST /api/assets` — cria ativo, apenas `ADMIN` (`201`, `400`, `401`, `403`, `409`)
 - `PUT /api/assets/:id` — atualiza ativo, apenas `ADMIN` (`200`, `400`, `401`, `403`, `404`, `409`)
 - `DELETE /api/assets/:id` — remove ativo, apenas `ADMIN` (`204`, `401`, `403`, `404`)
-- `POST /api/assets/:id/candles` — adiciona ou atualiza candle(s) validando OHLC, apenas `ADMIN` (`201`, `400`, `401`, `403`, `404`)
+- `POST /api/assets/:id/sync` — sincroniza candles reais recentes via Binance Vision / Yahoo Finance, apenas `ADMIN` (`200`, `400`, `401`, `403`, `404`)
+- `POST /api/assets/:id/candles` — insere ou atualiza candle(s) manualmente validando OHLC, apenas `ADMIN` (`201`, `400`, `401`, `403`, `404`)
 
 ### Estratégias e Backtests
 - `GET /api/strategies` — lista estratégias do usuário (`200`, `401`)
 - `GET /api/strategies/:id` — busca uma estratégia (`200`, `401`, `403`, `404`)
-- `POST /api/strategies` — cria estratégia validando parâmetros (`201`, `400`, `401`, `409`)
+- `POST /api/strategies` — cria estratégia validando parâmetros, taxa e stop-loss (`201`, `400`, `401`, `409`)
 - `PUT /api/strategies/:id` — edita estratégia (`200`, `400`, `401`, `403`, `404`, `409`)
 - `DELETE /api/strategies/:id` — exclui estratégia (`204`, `401`, `403`, `404`)
-- `GET /api/backtests` — lista histórico de backtests do usuário (`200`, `401`)
-- `GET /api/backtests/:id` — retorna um backtest completo com curva diária (`200`, `401`, `403`, `404`)
-- `POST /api/backtests` — executa o backtest e salva no banco (`201`, `400`, `401`, `403`, `404`)
-- `GET /api/backtests/:id/export` — exporta JSON estruturado (`asset`, `strategy`, `period`, `metrics` e `series`) pronto para gráficos/Remotion; aceita `?download=1` (`200`, `401`, `403`, `404`)
+- `GET /api/backtests` — lista histórico de simulações do usuário (`200`, `401`)
+- `GET /api/backtests/:id` — retorna backtest completo com `equity_curve`, `trades` e `markers` (`200`, `401`, `403`, `404`)
+- `POST /api/backtests` — executa simulação e salva no banco (`201`, `400`, `401`, `403`, `404`)
+- `GET /api/backtests/:id/export` — exporta JSON estruturado (`asset`, `strategy`, `period`, `metrics`, `markers`, `trades` e `series`) pronto para vídeos/Remotion; aceita `?download=1` (`200`, `401`, `403`, `404`)
 - `DELETE /api/backtests/:id` — exclui backtest (`204`, `401`, `403`, `404`)
 
 ---
 
 ## Variáveis de ambiente
 
-Veja [.env.example](.env.example) para referência completa. Em produção (Render/Railway), configure:
+Veja [.env.example](.env.example). Em produção (Render/Railway), configure:
 
 - `DATABASE_URL` — string de conexão do PostgreSQL
 - `DATABASE_SSL=true` — habilita SSL na conexão com o banco gerenciado

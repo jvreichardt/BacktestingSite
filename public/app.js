@@ -4,11 +4,64 @@ const state = {
   strategies: [],
   backtests: [],
   activeBacktest: null,
-  chart: null,
+  activeCandles: [],
+  activeTab: 'candles',
+  candlesChart: null,
+  candlesSeries: null,
+  equityChart: null,
+  equityStrategySeries: null,
+  equityBhSeries: null,
+  resizeObserver: null,
+};
+
+const STRATEGY_DOCS = {
+  SMA_CROSS: {
+    label: 'Cruzamento SMA',
+    how: 'Acompanha a tendência comparando uma média móvel simples curta com uma longa.',
+    buy: 'A média simples curta cruza acima da média longa (tendência de alta).',
+    sell: 'A média simples curta cruza abaixo da média longa (ou atinge stop-loss).',
+  },
+  EMA_CROSS: {
+    label: 'Cruzamento EMA',
+    how: 'Dá mais peso aos preços recentes através de médias móveis exponenciais, reagindo mais rápido que a SMA.',
+    buy: 'A EMA curta cruza acima da EMA longa.',
+    sell: 'A EMA curta cruza abaixo da EMA longa (ou atinge stop-loss).',
+  },
+  RSI: {
+    label: 'Índice de Força Relativa',
+    how: 'Mede momentos de exagero de queda ou alta (oscilador de 0 a 100) para operar reversões.',
+    buy: 'O RSI cai abaixo do nível de sobrevenda (ativo descontado).',
+    sell: 'O RSI sobe acima do nível de sobrecompra (ou atinge stop-loss).',
+  },
+  BOLLINGER: {
+    label: 'Bandas de Bollinger',
+    how: 'Usa média móvel e desvio padrão para criar um canal dinâmico de volatilidade em volta do preço.',
+    buy: 'O candle fecha abaixo da banda inferior (preço esticado para baixo).',
+    sell: 'O candle fecha acima da banda superior (ou atinge stop-loss).',
+  },
+  DONCHIAN: {
+    label: 'Rompimento Donchian',
+    how: 'Estratégia clássica seguidora de tendência baseada em máximas e mínimas de canais recentes.',
+    buy: 'O preço rompe acima da máxima dos últimos N dias.',
+    sell: 'O preço perde a mínima dos últimos M dias (ou atinge stop-loss).',
+  },
+  DCA: {
+    label: 'Aporte Recorrente (DCA)',
+    how: 'Divide o capital em compras periódicas de valor fixo para diluir o preço médio ao longo do tempo.',
+    buy: 'A cada N dias (enquanto houver saldo disponível do capital inicial).',
+    sell: 'Não vende no meio do caminho — mantém os ativos acumulados até o fim do período.',
+  },
+};
+
+const REASON_LABELS = {
+  SIGNAL: 'Sinal',
+  STOP_LOSS: 'Stop-Loss',
+  OPEN: 'Em aberto',
+  DCA_BUY: 'Aporte DCA',
 };
 
 // ============================================================================
-// UTILITÁRIOS DE API E FORMATAÇÃO
+// UTILITÁRIOS DE API E FORMATAÇÃO (en-US para moeda)
 // ============================================================================
 
 async function api(url, options = {}) {
@@ -71,26 +124,52 @@ function escapeHtml(text) {
     .replaceAll("'", '&#039;');
 }
 
-function formatMoney(value, currency = 'USD') {
+function formatMoney(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return '—';
-  const prefix = currency === 'BRL' ? 'R$ ' : '$';
-  return prefix + num.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const sign = num < 0 ? '-' : '';
+  return `${sign}$${Math.abs(num).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
 function formatPercent(value, withSign = true) {
   const num = Number(value);
   if (!Number.isFinite(num)) return '—';
   const sign = withSign && num > 0 ? '+' : '';
-  return `${sign}${num.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+  return `${sign}${num.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}%`;
 }
 
 function formatParamsSummary(type, params) {
   if (!params) return '';
-  if (type === 'SMA') return `Curta ${params.shortPeriod}d / Longa ${params.longPeriod}d`;
-  if (type === 'RSI') return `RSI(${params.period}) · Compra < ${params.oversold} · Venda > ${params.overbought}`;
-  if (type === 'DCA') return `$${params.amountPerBuy} a cada ${params.intervalDays}d`;
-  return JSON.stringify(params);
+  const parts = [];
+  if (type === 'SMA_CROSS' || type === 'EMA_CROSS') {
+    parts.push(`Curta ${params.shortPeriod}d / Longa ${params.longPeriod}d`);
+  } else if (type === 'RSI') {
+    parts.push(`RSI(${params.period}) · <${params.oversold} / >${params.overbought}`);
+  } else if (type === 'BOLLINGER') {
+    parts.push(`BB(${params.period}, ${params.stdDev}σ)`);
+  } else if (type === 'DONCHIAN') {
+    parts.push(`Alta ${params.entryPeriod}d / Baixa ${params.exitPeriod}d`);
+  } else if (type === 'DCA') {
+    parts.push(`${formatMoney(params.amountPerBuy)} / ${params.intervalDays}d`);
+  }
+
+  const fee = params.feePercent ?? 0.1;
+  const stop = params.stopLossPercent ?? 0;
+  parts.push(`Taxa ${fee}%`);
+  if (Number(stop) > 0) parts.push(`Stop ${stop}%`);
+  return parts.join(' · ');
+}
+
+function subtractMonths(dateStr, months) {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() - months);
+  return d.toISOString().slice(0, 10);
 }
 
 // ============================================================================
@@ -148,15 +227,15 @@ function renderTickerStrip() {
       <div class="ticker-chip">
         <span class="ticker-symbol mono">${escapeHtml(a.ticker)}</span>
         <span class="ticker-market mono">${escapeHtml(a.market)}</span>
-        <span class="mono">${a.last_close ? formatMoney(a.last_close, a.currency) : '—'}</span>
-        <span class="muted mono small">(${a.candle_count}d)</span>
+        <span class="mono">${a.last_close ? formatMoney(a.last_close) : '—'}</span>
+        <span class="muted mono small">${a.last_date ? `até ${escapeHtml(a.last_date)}` : ''}</span>
       </div>`
     )
     .join('');
 }
 
 // ============================================================================
-// PÁGINA PRINCIPAL (DASHBOARD + SIMULADOR)
+// AUTENTICAÇÃO
 // ============================================================================
 
 function setupAuthForms() {
@@ -234,13 +313,19 @@ function setupAuthForms() {
   });
 }
 
+// ============================================================================
+// DASHBOARD PRINCIPAL
+// ============================================================================
+
 async function enterDashboard() {
   document.getElementById('auth-section').classList.add('hidden');
   document.getElementById('dashboard-section').classList.remove('hidden');
 
   await Promise.all([loadStrategies(), loadBacktests()]);
   renderAssetSelect();
+  applyAssetDateRange('all');
   renderStrategyList();
+  updateSimulatorExplainer();
   renderBacktestHistory();
 
   if (state.backtests.length > 0 && !state.activeBacktest) {
@@ -266,6 +351,36 @@ async function loadBacktests() {
   }
 }
 
+function getSelectedAsset() {
+  const select = document.getElementById('bt-asset');
+  const id = Number(select?.value);
+  return state.assets.find((a) => a.id === id) || state.assets[0] || null;
+}
+
+function applyAssetDateRange(range) {
+  const asset = getSelectedAsset();
+  const startInput = document.getElementById('bt-start');
+  const endInput = document.getElementById('bt-end');
+  if (!asset || !startInput || !endInput) return;
+
+  const minDate = asset.first_date || '2024-01-01';
+  const maxDate = asset.last_date || '2026-12-08';
+
+  endInput.value = maxDate;
+  if (range === '6m') {
+    const candidate = subtractMonths(maxDate, 6);
+    startInput.value = candidate < minDate ? minDate : candidate;
+  } else if (range === '1y') {
+    const candidate = subtractMonths(maxDate, 12);
+    startInput.value = candidate < minDate ? minDate : candidate;
+  } else if (range === '2y') {
+    const candidate = subtractMonths(maxDate, 24);
+    startInput.value = candidate < minDate ? minDate : candidate;
+  } else {
+    startInput.value = minDate;
+  }
+}
+
 function renderAssetSelect() {
   const select = document.getElementById('bt-asset');
   if (!select) return;
@@ -273,9 +388,44 @@ function renderAssetSelect() {
   select.innerHTML = state.assets
     .map(
       (a) =>
-        `<option value="${a.id}">${escapeHtml(a.ticker)} — ${escapeHtml(a.name)} (${escapeHtml(a.market)})</option>`
+        `<option value="${a.id}">${escapeHtml(a.ticker)} — ${escapeHtml(a.name)} (${a.candle_count}d)</option>`
     )
     .join('');
+}
+
+function updateSimulatorExplainer() {
+  const select = document.getElementById('bt-strategy');
+  const strat = state.strategies.find((s) => String(s.id) === String(select?.value));
+
+  const titleEl = document.getElementById('exp-title');
+  const badgeEl = document.getElementById('exp-badge');
+  const howEl = document.getElementById('exp-how');
+  const buyEl = document.getElementById('exp-buy');
+  const sellEl = document.getElementById('exp-sell');
+  const paramsEl = document.getElementById('exp-params');
+  const feeInput = document.getElementById('bt-fee');
+  const stopInput = document.getElementById('bt-stop');
+
+  if (!strat) {
+    titleEl.textContent = 'Nenhuma estratégia selecionada';
+    badgeEl.textContent = '—';
+    howEl.textContent = 'Crie uma estratégia abaixo para começar.';
+    buyEl.textContent = '—';
+    sellEl.textContent = '—';
+    paramsEl.textContent = '';
+    return;
+  }
+
+  const doc = STRATEGY_DOCS[strat.type] || STRATEGY_DOCS.SMA_CROSS;
+  titleEl.textContent = doc.label;
+  badgeEl.textContent = strat.type;
+  howEl.textContent = doc.how;
+  buyEl.textContent = doc.buy;
+  sellEl.textContent = doc.sell;
+  paramsEl.textContent = formatParamsSummary(strat.type, strat.params);
+
+  if (feeInput) feeInput.value = strat.params?.feePercent ?? 0.1;
+  if (stopInput) stopInput.value = strat.params?.stopLossPercent ?? 0;
 }
 
 function renderStrategyList() {
@@ -284,8 +434,9 @@ function renderStrategyList() {
   if (!select || !list) return;
 
   if (!state.strategies.length) {
-    select.innerHTML = `<option value="">Crie uma estratégia primeiro</option>`;
+    select.innerHTML = `<option value="">Crie uma estratégia abaixo</option>`;
     list.innerHTML = `<li class="muted small">Você ainda não cadastrou nenhuma estratégia.</li>`;
+    updateSimulatorExplainer();
     return;
   }
 
@@ -293,6 +444,7 @@ function renderStrategyList() {
   select.innerHTML = state.strategies
     .map((s) => `<option value="${s.id}">[${escapeHtml(s.type)}] ${escapeHtml(s.name)}</option>`)
     .join('');
+
   if (prevSelected && state.strategies.some((s) => String(s.id) === prevSelected)) {
     select.value = prevSelected;
   }
@@ -310,12 +462,21 @@ function renderStrategyList() {
           ${s.description ? `<span class="small muted">${escapeHtml(s.description)}</span>` : ''}
         </div>
         <div class="strategy-actions">
+          <button type="button" class="btn btn-ghost btn-sm" data-use-strat="${s.id}">Selecionar</button>
           <button type="button" class="btn btn-ghost btn-sm" data-edit-strat="${s.id}">Editar</button>
           <button type="button" class="btn btn-danger btn-sm" data-del-strat="${s.id}">Excluir</button>
         </div>
       </li>`
     )
     .join('');
+
+  list.querySelectorAll('[data-use-strat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      select.value = btn.dataset.useStrat;
+      updateSimulatorExplainer();
+      select.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  });
 
   list.querySelectorAll('[data-edit-strat]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -338,15 +499,25 @@ function renderStrategyList() {
       showAlert('Estratégia removida.', 'success', res.status);
       await Promise.all([loadStrategies(), loadBacktests()]);
       renderStrategyList();
+      updateSimulatorExplainer();
       renderBacktestHistory();
     });
   });
 }
 
 function toggleParamFields(type) {
-  document.getElementById('params-sma').classList.toggle('hidden', type !== 'SMA');
+  const isMa = type === 'SMA_CROSS' || type === 'EMA_CROSS';
+  document.getElementById('params-ma').classList.toggle('hidden', !isMa);
   document.getElementById('params-rsi').classList.toggle('hidden', type !== 'RSI');
+  document.getElementById('params-bollinger').classList.toggle('hidden', type !== 'BOLLINGER');
+  document.getElementById('params-donchian').classList.toggle('hidden', type !== 'DONCHIAN');
   document.getElementById('params-dca').classList.toggle('hidden', type !== 'DCA');
+
+  const hint = document.getElementById('editor-explainer');
+  const doc = STRATEGY_DOCS[type];
+  if (hint && doc) {
+    hint.textContent = `${doc.how} Compra: ${doc.buy}`;
+  }
 }
 
 function openStrategyEditor(strategy = null) {
@@ -359,15 +530,23 @@ function openStrategyEditor(strategy = null) {
     document.getElementById('strat-name').value = strategy.name;
     document.getElementById('strat-type').value = strategy.type;
     document.getElementById('strat-desc').value = strategy.description || '';
+    document.getElementById('param-fee').value = strategy.params?.feePercent ?? 0.1;
+    document.getElementById('param-stop').value = strategy.params?.stopLossPercent ?? 0;
     toggleParamFields(strategy.type);
 
-    if (strategy.type === 'SMA') {
+    if (strategy.type === 'SMA_CROSS' || strategy.type === 'EMA_CROSS') {
       document.getElementById('param-short').value = strategy.params.shortPeriod;
       document.getElementById('param-long').value = strategy.params.longPeriod;
     } else if (strategy.type === 'RSI') {
       document.getElementById('param-period').value = strategy.params.period;
       document.getElementById('param-oversold').value = strategy.params.oversold;
       document.getElementById('param-overbought').value = strategy.params.overbought;
+    } else if (strategy.type === 'BOLLINGER') {
+      document.getElementById('param-bb-period').value = strategy.params.period;
+      document.getElementById('param-bb-std').value = strategy.params.stdDev;
+    } else if (strategy.type === 'DONCHIAN') {
+      document.getElementById('param-don-entry').value = strategy.params.entryPeriod;
+      document.getElementById('param-don-exit').value = strategy.params.exitPeriod;
     } else if (strategy.type === 'DCA') {
       document.getElementById('param-interval').value = strategy.params.intervalDays;
       document.getElementById('param-amount').value = strategy.params.amountPerBuy;
@@ -376,10 +555,14 @@ function openStrategyEditor(strategy = null) {
     document.getElementById('strat-form-title').textContent = 'Nova Estratégia';
     document.getElementById('strat-id').value = '';
     document.getElementById('strat-name').value = '';
-    document.getElementById('strat-type').value = 'SMA';
+    document.getElementById('strat-type').value = 'SMA_CROSS';
     document.getElementById('strat-desc').value = '';
-    toggleParamFields('SMA');
+    document.getElementById('param-fee').value = 0.1;
+    document.getElementById('param-stop').value = 0;
+    toggleParamFields('SMA_CROSS');
   }
+
+  form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 function setupStrategyEditor() {
@@ -405,21 +588,38 @@ function setupStrategyEditor() {
     const name = document.getElementById('strat-name').value.trim();
     const type = typeSelect.value;
     const description = document.getElementById('strat-desc').value.trim();
+    const feePercent = Number(document.getElementById('param-fee').value);
+    const stopLossPercent = Number(document.getElementById('param-stop').value);
 
-    let params = {};
-    if (type === 'SMA') {
+    let params = { feePercent, stopLossPercent };
+    if (type === 'SMA_CROSS' || type === 'EMA_CROSS') {
       params = {
+        ...params,
         shortPeriod: Number(document.getElementById('param-short').value),
         longPeriod: Number(document.getElementById('param-long').value),
       };
     } else if (type === 'RSI') {
       params = {
+        ...params,
         period: Number(document.getElementById('param-period').value),
         oversold: Number(document.getElementById('param-oversold').value),
         overbought: Number(document.getElementById('param-overbought').value),
       };
+    } else if (type === 'BOLLINGER') {
+      params = {
+        ...params,
+        period: Number(document.getElementById('param-bb-period').value),
+        stdDev: Number(document.getElementById('param-bb-std').value),
+      };
+    } else if (type === 'DONCHIAN') {
+      params = {
+        ...params,
+        entryPeriod: Number(document.getElementById('param-don-entry').value),
+        exitPeriod: Number(document.getElementById('param-don-exit').value),
+      };
     } else if (type === 'DCA') {
       params = {
+        ...params,
         intervalDays: Number(document.getElementById('param-interval').value),
         amountPerBuy: Number(document.getElementById('param-amount').value),
       };
@@ -439,20 +639,59 @@ function setupStrategyEditor() {
     showAlert(id ? 'Estratégia atualizada!' : 'Estratégia criada com sucesso!', 'success', res.status);
     await loadStrategies();
     renderStrategyList();
+    if (!id && res.data?.strategy?.id) {
+      document.getElementById('bt-strategy').value = String(res.data.strategy.id);
+    }
+    updateSimulatorExplainer();
+  });
+}
+
+// ============================================================================
+// EXECUÇÃO DE BACKTEST, ABAS E TRADINGVIEW LIGHTWEIGHT CHARTS v4.2.0
+// ============================================================================
+
+function setupResultTabs() {
+  const buttons = document.querySelectorAll('[data-result-tab]');
+  const panes = {
+    candles: document.getElementById('tab-candles'),
+    equity: document.getElementById('tab-equity'),
+    trades: document.getElementById('tab-trades'),
+  };
+
+  buttons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.resultTab;
+      state.activeTab = target;
+
+      buttons.forEach((b) => {
+        const active = b.dataset.resultTab === target;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', String(active));
+      });
+
+      Object.entries(panes).forEach(([key, pane]) => {
+        pane.classList.toggle('hidden', key !== target);
+      });
+
+      requestAnimationFrame(() => resizeCharts(true));
+    });
+  });
+
+  document.getElementById('btn-reset-zoom').addEventListener('click', () => {
+    if (state.activeTab === 'candles' && state.candlesChart) {
+      state.candlesChart.timeScale().fitContent();
+    } else if (state.activeTab === 'equity' && state.equityChart) {
+      state.equityChart.timeScale().fitContent();
+    }
   });
 }
 
 function setupBacktestRunner() {
+  document.getElementById('bt-asset').addEventListener('change', () => applyAssetDateRange('all'));
+  document.getElementById('bt-strategy').addEventListener('change', updateSimulatorExplainer);
+
   document.querySelectorAll('[data-range]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const range = btn.dataset.range;
-      const endInput = document.getElementById('bt-end');
-      const startInput = document.getElementById('bt-start');
-      endInput.value = '2025-12-31';
-      if (range === '6m') startInput.value = '2025-07-01';
-      else if (range === '1y') startInput.value = '2025-01-01';
-      else startInput.value = '2024-01-01';
-    });
+    btn.addEventListener('click', () => applyAssetDateRange(btn.dataset.range));
   });
 
   document.getElementById('backtest-form').addEventListener('submit', async (e) => {
@@ -469,6 +708,8 @@ function setupBacktestRunner() {
       startDate: document.getElementById('bt-start').value,
       endDate: document.getElementById('bt-end').value,
       initialCapital: Number(document.getElementById('bt-capital').value),
+      feePercent: Number(document.getElementById('bt-fee').value),
+      stopLossPercent: Number(document.getElementById('bt-stop').value),
     };
 
     const res = await api('/api/backtests', {
@@ -484,8 +725,7 @@ function setupBacktestRunner() {
       return;
     }
 
-    state.activeBacktest = res.data.backtest;
-    renderActiveBacktest(state.activeBacktest);
+    await displayBacktestResult(res.data.backtest);
     await loadBacktests();
     renderBacktestHistory();
     showAlert('Backtest concluído e salvo no histórico!', 'success', res.status);
@@ -518,18 +758,30 @@ async function loadBacktestDetail(id) {
     showAlert(res.error, 'error', res.status);
     return;
   }
-  state.activeBacktest = res.data.backtest;
-  renderActiveBacktest(state.activeBacktest);
+  await displayBacktestResult(res.data.backtest);
   renderBacktestHistory();
 }
 
-function renderActiveBacktest(bt) {
+async function displayBacktestResult(bt) {
+  state.activeBacktest = bt;
+
+  const candlesRes = await api(
+    `/api/assets/${bt.asset_id}/candles?startDate=${encodeURIComponent(bt.start_date)}&endDate=${encodeURIComponent(bt.end_date)}`
+  );
+  state.activeCandles = candlesRes.ok ? candlesRes.data.candles || [] : [];
+
+  renderKpis(bt);
+  renderTradesTable(bt);
+  renderInteractiveCharts(bt, state.activeCandles);
+}
+
+function renderKpis(bt) {
   const roiEl = document.getElementById('kpi-roi');
   const vsBhEl = document.getElementById('kpi-vs-bh');
   const finalEl = document.getElementById('kpi-final');
   const initialEl = document.getElementById('kpi-initial');
   const ddEl = document.getElementById('kpi-drawdown');
-  const tradesEl = document.getElementById('kpi-trades');
+  const winRateEl = document.getElementById('kpi-winrate');
   const bhRoiEl = document.getElementById('kpi-bh-roi');
 
   const diff = bt.roi_percent - bt.buy_hold_roi_percent;
@@ -545,113 +797,265 @@ function renderActiveBacktest(bt) {
   ddEl.textContent = `-${formatPercent(bt.max_drawdown_percent, false)}`;
   ddEl.className = 'kpi-value mono neg';
 
-  tradesEl.textContent = String(bt.total_trades);
+  const winRate = Number(bt.win_rate_percent ?? 0);
+  winRateEl.textContent = `${formatPercent(winRate, false)} · ${bt.total_trades}`;
   bhRoiEl.textContent = `Buy & Hold: ${formatPercent(bt.buy_hold_roi_percent)} (${formatMoney(bt.buy_hold_final)})`;
 
   document.getElementById('chart-title').textContent = `${bt.asset_ticker} · ${bt.strategy_name}`;
   document.getElementById('chart-subtitle').textContent =
     `${bt.strategy_type} (${formatParamsSummary(bt.strategy_type, bt.strategy_params)}) · ${bt.start_date} até ${bt.end_date}`;
 
+  document.getElementById('trades-tab-count').textContent = String((bt.trades || []).length);
+  document.getElementById('btn-reset-zoom').disabled = false;
   document.getElementById('btn-export-json').disabled = false;
   document.getElementById('btn-copy-json').disabled = false;
   document.getElementById('chart-empty').classList.add('hidden');
-
-  renderEquityChart(bt);
 }
 
-function renderEquityChart(bt) {
-  const canvas = document.getElementById('equity-chart');
-  if (!canvas || typeof Chart === 'undefined') return;
-
-  if (state.chart) {
-    state.chart.destroy();
+function destroyCharts() {
+  if (state.resizeObserver) {
+    state.resizeObserver.disconnect();
+    state.resizeObserver = null;
   }
+  if (state.candlesChart) {
+    state.candlesChart.remove();
+    state.candlesChart = null;
+    state.candlesSeries = null;
+  }
+  if (state.equityChart) {
+    state.equityChart.remove();
+    state.equityChart = null;
+    state.equityStrategySeries = null;
+    state.equityBhSeries = null;
+  }
+}
+
+function resizeCharts(fit = false) {
+  const cEl = document.getElementById('candles-chart');
+  const eEl = document.getElementById('equity-chart');
+
+  if (state.candlesChart && cEl && cEl.clientWidth > 0) {
+    state.candlesChart.applyOptions({ width: cEl.clientWidth, height: cEl.clientHeight || 410 });
+    if (fit) state.candlesChart.timeScale().fitContent();
+  }
+  if (state.equityChart && eEl && eEl.clientWidth > 0) {
+    state.equityChart.applyOptions({ width: eEl.clientWidth, height: eEl.clientHeight || 410 });
+    if (fit) state.equityChart.timeScale().fitContent();
+  }
+}
+
+function renderInteractiveCharts(bt, candles) {
+  if (typeof LightweightCharts === 'undefined') return;
+  destroyCharts();
+
+  const cEl = document.getElementById('candles-chart');
+  const eEl = document.getElementById('equity-chart');
+  const cReadout = document.getElementById('candles-readout');
+  const eReadout = document.getElementById('equity-readout');
+
+  const commonOptions = {
+    layout: {
+      background: { color: '#0B0F17' },
+      textColor: '#94A3B8',
+      fontFamily: "'JetBrains Mono', monospace",
+      fontSize: 11,
+    },
+    grid: {
+      vertLines: { color: 'rgba(148, 163, 184, 0.08)' },
+      horzLines: { color: 'rgba(148, 163, 184, 0.08)' },
+    },
+    crosshair: {
+      mode: LightweightCharts.CrosshairMode.Normal,
+    },
+    rightPriceScale: {
+      borderColor: 'rgba(148, 163, 184, 0.2)',
+    },
+    timeScale: {
+      borderColor: 'rgba(148, 163, 184, 0.2)',
+      timeVisible: false,
+    },
+  };
+
+  // 1) Gráfico de Candles OHLC + Sinais BUY/SELL
+  const candlesWidth = cEl.clientWidth || eEl.clientWidth || 720;
+  state.candlesChart = LightweightCharts.createChart(cEl, {
+    ...commonOptions,
+    width: candlesWidth,
+    height: cEl.clientHeight || 410,
+  });
+
+  state.candlesSeries = state.candlesChart.addCandlestickSeries({
+    upColor: '#22C55E',
+    downColor: '#EF4444',
+    borderVisible: false,
+    wickUpColor: '#22C55E',
+    wickDownColor: '#EF4444',
+  });
+
+  const ohlcData = candles.map((c) => ({
+    time: c.date,
+    open: Number(c.open),
+    high: Number(c.high),
+    low: Number(c.low),
+    close: Number(c.close),
+  }));
+  state.candlesSeries.setData(ohlcData);
+
+  const markerList = (bt.markers || [])
+    .slice()
+    .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
+    .map((m) => ({
+      time: m.time,
+      position: m.type === 'BUY' ? 'belowBar' : 'aboveBar',
+      color: m.type === 'BUY' ? '#22C55E' : '#EF4444',
+      shape: m.type === 'BUY' ? 'arrowUp' : 'arrowDown',
+      text: m.type === 'BUY' ? 'BUY' : m.reason === 'STOP_LOSS' ? 'STOP' : 'SELL',
+    }));
+  state.candlesSeries.setMarkers(markerList);
+  state.candlesChart.timeScale().fitContent();
+
+  // 2) Gráfico de Patrimônio vs. Buy & Hold
+  const equityWidth = eEl.clientWidth || candlesWidth;
+  state.equityChart = LightweightCharts.createChart(eEl, {
+    ...commonOptions,
+    width: equityWidth,
+    height: eEl.clientHeight || 410,
+  });
+
+  const isPositive = bt.roi_percent >= 0;
+  const stratColor = isPositive ? '#22C55E' : '#EF4444';
+  const stratTop = isPositive ? 'rgba(34, 197, 94, 0.28)' : 'rgba(239, 68, 68, 0.25)';
+
+  state.equityStrategySeries = state.equityChart.addAreaSeries({
+    lineColor: stratColor,
+    topColor: stratTop,
+    bottomColor: 'rgba(11, 15, 23, 0.0)',
+    lineWidth: 2,
+    title: 'Estratégia',
+  });
+
+  state.equityBhSeries = state.equityChart.addLineSeries({
+    color: '#94A3B8',
+    lineWidth: 2,
+    lineStyle: LightweightCharts.LineStyle.Dashed,
+    title: 'Buy & Hold',
+  });
 
   const curve = bt.equity_curve || [];
-  const labels = curve.map((p) => p.date);
-  const strategyData = curve.map((p) => p.strategy);
-  const buyHoldData = curve.map((p) => p.buyHold);
+  const curveByDate = new Map();
+  const stratPoints = [];
+  const bhPoints = [];
 
-  const signalColors = curve.map((p) =>
-    p.signal === 'BUY' ? '#22C55E' : p.signal === 'SELL' ? '#EF4444' : 'transparent'
-  );
-  const signalRadii = curve.map((p) => (p.signal ? 3.5 : 0));
+  for (const p of curve) {
+    curveByDate.set(p.date, p);
+    stratPoints.push({ time: p.date, value: Number(p.strategy) });
+    bhPoints.push({ time: p.date, value: Number(p.buyHold) });
+  }
 
-  state.chart = new Chart(canvas, {
-    type: 'line',
-    data: {
-      labels,
-      datasets: [
-        {
-          label: `Estratégia (${bt.strategy_type})`,
-          data: strategyData,
-          borderColor: '#FACC15',
-          backgroundColor: 'rgba(250, 204, 21, 0.08)',
-          borderWidth: 2.4,
-          fill: true,
-          tension: 0.12,
-          pointRadius: signalRadii,
-          pointHoverRadius: 5,
-          pointBackgroundColor: signalColors,
-          pointBorderColor: signalColors,
-        },
-        {
-          label: 'Buy & Hold',
-          data: buyHoldData,
-          borderColor: '#38BDF8',
-          borderWidth: 1.8,
-          borderDash: [6, 4],
-          fill: false,
-          tension: 0.12,
-          pointRadius: 0,
-          pointHoverRadius: 4,
-        },
-      ],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      interaction: { mode: 'index', intersect: false },
-      plugins: {
-        legend: {
-          position: 'top',
-          align: 'end',
-          labels: { color: '#CBD5E1', boxWidth: 14, font: { family: 'Inter', size: 12 } },
-        },
-        tooltip: {
-          backgroundColor: '#0F172A',
-          borderColor: 'rgba(148,163,184,0.3)',
-          borderWidth: 1,
-          titleColor: '#F8FAFC',
-          bodyColor: '#E2E8F0',
-          padding: 12,
-          callbacks: {
-            afterTitle: (items) => {
-              const point = curve[items[0].dataIndex];
-              if (!point) return '';
-              const sig = point.signal ? ` · Sinal: ${point.signal}` : '';
-              return `Preço ${bt.asset_ticker}: ${formatMoney(point.price)}${sig}`;
-            },
-            label: (ctx) => ` ${ctx.dataset.label}: ${formatMoney(ctx.parsed.y)}`,
-          },
-        },
-      },
-      scales: {
-        x: {
-          grid: { color: 'rgba(148, 163, 184, 0.07)' },
-          ticks: { color: '#94A3B8', maxTicksLimit: 9, font: { family: 'JetBrains Mono', size: 11 } },
-        },
-        y: {
-          grid: { color: 'rgba(148, 163, 184, 0.08)' },
-          ticks: {
-            color: '#94A3B8',
-            font: { family: 'JetBrains Mono', size: 11 },
-            callback: (val) => '$' + Number(val).toLocaleString('pt-BR'),
-          },
-        },
-      },
-    },
+  state.equityStrategySeries.setData(stratPoints);
+  state.equityBhSeries.setData(bhPoints);
+  state.equityChart.timeScale().fitContent();
+
+  // Readout e sincronização de crosshair por data
+  const ohlcByDate = new Map(ohlcData.map((d) => [d.time, d]));
+  let syncingCrosshair = false;
+
+  state.candlesChart.subscribeCrosshairMove((param) => {
+    if (!param || !param.time) {
+      cReadout.textContent = 'Passe o mouse sobre os candles ou use o scroll para dar zoom.';
+      if (!syncingCrosshair && state.equityChart) {
+        syncingCrosshair = true;
+        state.equityChart.clearCrosshairPosition();
+        syncingCrosshair = false;
+      }
+      return;
+    }
+
+    const bar = param.seriesData.get(state.candlesSeries);
+    if (bar) {
+      cReadout.innerHTML =
+        `<span>${escapeHtml(param.time)}</span>` +
+        `<span>O: ${formatMoney(bar.open)}</span>` +
+        `<span class="pos">H: ${formatMoney(bar.high)}</span>` +
+        `<span class="neg">L: ${formatMoney(bar.low)}</span>` +
+        `<span>C: <strong>${formatMoney(bar.close)}</strong></span>`;
+    }
+
+    if (!syncingCrosshair && state.equityChart && curveByDate.has(param.time)) {
+      syncingCrosshair = true;
+      state.equityChart.setCrosshairPosition(
+        curveByDate.get(param.time).strategy,
+        param.time,
+        state.equityStrategySeries
+      );
+      syncingCrosshair = false;
+    }
   });
+
+  state.equityChart.subscribeCrosshairMove((param) => {
+    if (!param || !param.time) {
+      eReadout.textContent = 'Comparativo diário entre a estratégia e Buy & Hold (linha cinza tracejada).';
+      if (!syncingCrosshair && state.candlesChart) {
+        syncingCrosshair = true;
+        state.candlesChart.clearCrosshairPosition();
+        syncingCrosshair = false;
+      }
+      return;
+    }
+
+    const stratVal = param.seriesData.get(state.equityStrategySeries);
+    const bhVal = param.seriesData.get(state.equityBhSeries);
+    if (stratVal && bhVal) {
+      eReadout.innerHTML =
+        `<span>${escapeHtml(param.time)}</span>` +
+        `<span class="${isPositive ? 'pos' : 'neg'}">Estratégia: <strong>${formatMoney(stratVal.value)}</strong></span>` +
+        `<span>Buy &amp; Hold: ${formatMoney(bhVal.value)}</span>`;
+    }
+
+    if (!syncingCrosshair && state.candlesChart && ohlcByDate.has(param.time)) {
+      syncingCrosshair = true;
+      state.candlesChart.setCrosshairPosition(
+        ohlcByDate.get(param.time).close,
+        param.time,
+        state.candlesSeries
+      );
+      syncingCrosshair = false;
+    }
+  });
+
+  // Responsividade automática
+  state.resizeObserver = new ResizeObserver(() => resizeCharts(false));
+  state.resizeObserver.observe(cEl.parentElement);
+  state.resizeObserver.observe(eEl.parentElement);
+}
+
+function renderTradesTable(bt) {
+  const tbody = document.getElementById('trades-tbody');
+  if (!tbody) return;
+
+  const trades = bt.trades || [];
+  if (!trades.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="muted center">Nenhuma operação executada neste período.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = trades
+    .map((t) => {
+      const cls = t.pnl >= 0 ? 'pos' : 'neg';
+      const reasonText = REASON_LABELS[t.reason] || t.reason || 'Sinal';
+      const badgeCls = t.reason === 'STOP_LOSS' ? 'badge-danger' : t.reason === 'OPEN' ? 'badge-yellow' : '';
+      return `
+      <tr>
+        <td class="mono">${escapeHtml(t.entryDate)}</td>
+        <td class="num">${formatMoney(t.entryPrice)}</td>
+        <td class="mono">${escapeHtml(t.exitDate)}</td>
+        <td class="num">${formatMoney(t.exitPrice)}</td>
+        <td><span class="badge ${badgeCls} mono">${escapeHtml(reasonText)}</span></td>
+        <td class="num ${cls}">${formatPercent(t.returnPct)}</td>
+        <td class="num ${cls}">${formatMoney(t.pnl)}</td>
+      </tr>`;
+    })
+    .join('');
 }
 
 function renderBacktestHistory() {
@@ -684,7 +1088,7 @@ function renderBacktestHistory() {
         <td class="num">${b.total_trades}</td>
         <td class="actions-col">
           <div class="row-actions">
-            <button type="button" class="btn btn-ghost btn-sm" data-view-bt="${b.id}">Gráfico</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-view-bt="${b.id}">Abrir</button>
             <a class="btn btn-ghost btn-sm" href="/api/backtests/${b.id}/export?download=1">JSON</a>
             <button type="button" class="btn btn-danger btn-sm" data-del-bt="${b.id}">Excluir</button>
           </div>
@@ -719,7 +1123,7 @@ function renderBacktestHistory() {
 }
 
 // ============================================================================
-// PÁGINA ADMIN (GESTÃO DE ATIVOS E CANDLES)
+// PÁGINA ADMIN (SYNC REAL + GESTÃO DE ATIVOS E CANDLES)
 // ============================================================================
 
 async function initAdminPage() {
@@ -740,7 +1144,7 @@ async function initAdminPage() {
     document.getElementById('admin-gate-code').textContent = 'HTTP 403';
     document.getElementById('admin-gate-title').textContent = 'Acesso restrito a administradores';
     document.getElementById('admin-gate-msg').textContent =
-      `Você está logado como ${state.user.email} (perfil USER). Apenas contas ADMIN podem criar ou alterar ativos.`;
+      `Você está logado como ${state.user.email} (perfil USER). Apenas contas ADMIN podem gerenciar ativos e cotações.`;
 
     const testBtn = document.getElementById('btn-test-403');
     testBtn.classList.remove('hidden');
@@ -782,10 +1186,13 @@ function renderAdminAssets() {
         <td>${escapeHtml(a.name)}</td>
         <td><span class="badge mono">${escapeHtml(a.market)}</span></td>
         <td class="num">${a.candle_count}</td>
-        <td class="mono small muted">${a.first_date ? `${a.first_date} → ${a.last_date}` : 'Sem histórico'}</td>
-        <td class="num">${a.last_close ? formatMoney(a.last_close, a.currency) : '—'}</td>
+        <td class="mono small">${a.last_date ? escapeHtml(a.last_date) : '<span class="muted">Sem histórico</span>'}</td>
+        <td class="num">${a.last_close ? formatMoney(a.last_close) : '—'}</td>
         <td class="actions-col">
           <div class="row-actions">
+            <button type="button" class="btn btn-ghost btn-sm" data-sync-asset="${a.id}" data-ticker="${escapeHtml(a.ticker)}">
+              Sincronizar Histórico Real
+            </button>
             <button type="button" class="btn btn-ghost btn-sm" data-candles-asset="${a.id}">Candles</button>
             <button type="button" class="btn btn-ghost btn-sm" data-edit-asset="${a.id}">Editar</button>
             <button type="button" class="btn btn-danger btn-sm" data-del-asset="${a.id}">Excluir</button>
@@ -794,6 +1201,33 @@ function renderAdminAssets() {
       </tr>`
     )
     .join('');
+
+  tbody.querySelectorAll('[data-sync-asset]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      clearAlert();
+      const id = Number(btn.dataset.syncAsset);
+      const ticker = btn.dataset.ticker;
+      btn.disabled = true;
+      btn.textContent = 'Sincronizando...';
+
+      const res = await api(`/api/assets/${id}/sync`, { method: 'POST' });
+
+      btn.disabled = false;
+      btn.textContent = 'Sincronizar Histórico Real';
+
+      if (!res.ok) {
+        showAlert(res.error, 'error', res.status);
+        return;
+      }
+
+      showAlert(
+        `${ticker}: ${res.data.syncedCount} candles reais sincronizados (última data: ${res.data.latestDate}).`,
+        'success',
+        res.status
+      );
+      await refreshAdminAssets();
+    });
+  });
 
   tbody.querySelectorAll('[data-edit-asset]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -806,6 +1240,7 @@ function renderAdminAssets() {
       document.getElementById('asset-currency').value = asset.currency;
       document.getElementById('asset-form-title').textContent = `Editando ${asset.ticker}`;
       document.getElementById('btn-reset-asset').classList.remove('hidden');
+      document.getElementById('asset-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
   });
 
@@ -850,11 +1285,11 @@ async function loadAssetCandlesPreview(assetId) {
           (c) => `
           <tr>
             <td class="mono">${escapeHtml(c.date)}</td>
-            <td class="num">${formatMoney(c.open, asset.currency)}</td>
-            <td class="num pos">${formatMoney(c.high, asset.currency)}</td>
-            <td class="num neg">${formatMoney(c.low, asset.currency)}</td>
-            <td class="num"><strong>${formatMoney(c.close, asset.currency)}</strong></td>
-            <td class="num muted">${Number(c.volume).toLocaleString('pt-BR')}</td>
+            <td class="num">${formatMoney(c.open)}</td>
+            <td class="num pos">${formatMoney(c.high)}</td>
+            <td class="num neg">${formatMoney(c.low)}</td>
+            <td class="num"><strong>${formatMoney(c.close)}</strong></td>
+            <td class="num muted">${Number(c.volume).toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>
           </tr>`
         )
         .join('')
@@ -869,7 +1304,7 @@ function setupAdminForms() {
     document.getElementById('asset-form').reset();
     document.getElementById('asset-id').value = '';
     document.getElementById('asset-currency').value = 'USD';
-    document.getElementById('asset-form-title').textContent = 'Novo Ativo';
+    document.getElementById('asset-form-title').textContent = 'Cadastrar Novo Ativo';
     document.getElementById('btn-reset-asset').classList.add('hidden');
   };
 
@@ -949,6 +1384,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderTickerStrip();
     setupAuthForms();
     setupStrategyEditor();
+    setupResultTabs();
     setupBacktestRunner();
 
     if (state.user) {

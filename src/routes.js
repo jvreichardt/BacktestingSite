@@ -1,11 +1,24 @@
 import express from 'express';
 import { query } from './db.js';
 import { requireAuth, requireAdmin } from './auth.js';
-import { runBacktest, validateStrategyParams } from './backtest.js';
+import {
+  getMinCandlesRequired,
+  runBacktest,
+  validateRiskParams,
+  validateStrategyParams,
+} from './backtest.js';
 
 export const apiRouter = express.Router();
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+const SYNC_SOURCES = {
+  BTC: { provider: 'binance', symbol: 'BTCUSDT' },
+  ETH: { provider: 'binance', symbol: 'ETHUSDT' },
+  SOL: { provider: 'binance', symbol: 'SOLUSDT' },
+  SPY: { provider: 'yahoo', symbol: 'SPY' },
+  AAPL: { provider: 'yahoo', symbol: 'AAPL' },
+};
 
 function parsePositiveInt(value) {
   const num = Number(value);
@@ -16,6 +29,106 @@ function isValidDateString(value) {
   if (typeof value !== 'string' || !DATE_REGEX.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function round(n, decimals = 4) {
+  const factor = 10 ** decimals;
+  return Math.round(n * factor) / factor;
+}
+
+function buildMarkersFromBacktest(equityCurve = [], trades = []) {
+  const stopDates = new Set(
+    (Array.isArray(trades) ? trades : [])
+      .filter((t) => t.reason === 'STOP_LOSS')
+      .map((t) => t.exitDate)
+  );
+  return (Array.isArray(equityCurve) ? equityCurve : [])
+    .filter((p) => p.signal === 'BUY' || p.signal === 'SELL')
+    .map((p) => ({
+      time: p.date,
+      type: p.signal,
+      price: p.price,
+      reason: p.signal === 'SELL' && stopDates.has(p.date) ? 'STOP_LOSS' : 'SIGNAL',
+    }));
+}
+
+function calcWinRate(trades = []) {
+  if (!Array.isArray(trades) || trades.length === 0) return 0;
+  const wins = trades.filter((t) => Number(t.pnl) > 0).length;
+  return Math.round((wins / trades.length) * 10000) / 100;
+}
+
+async function fetchExternalCandles(source) {
+  if (source.provider === 'binance') {
+    const url = `https://data-api.binance.vision/api/v3/klines?symbol=${source.symbol}&interval=1d&limit=1000`;
+    const res = await fetch(url, { headers: { 'User-Agent': 'BacktestLab/1.0' } });
+    if (!res.ok) {
+      throw new Error(`Fonte Binance retornou HTTP ${res.status}`);
+    }
+    const rows = await res.json();
+    return rows.map((r) => {
+      const open = round(Number(r[1]), 4);
+      const close = round(Number(r[4]), 4);
+      const high = round(Math.max(Number(r[2]), open, close), 4);
+      const low = round(Math.min(Number(r[3]), open, close), 4);
+      const volume = round(Number(r[5]), 2);
+      return {
+        date: new Date(r[0]).toISOString().slice(0, 10),
+        open,
+        high,
+        low,
+        close,
+        volume,
+      };
+    });
+  }
+
+  if (source.provider === 'yahoo') {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${source.symbol}?range=4y&interval=1d`;
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`Fonte Yahoo Finance retornou HTTP ${res.status}`);
+    }
+    const json = await res.json();
+    const result = json?.chart?.result?.[0];
+    const timestamps = result?.timestamp || [];
+    const quote = result?.indicators?.quote?.[0];
+    if (!timestamps.length || !quote) {
+      throw new Error('Fonte Yahoo Finance não retornou candles válidos');
+    }
+
+    const byDate = new Map();
+    for (let i = 0; i < timestamps.length; i++) {
+      const o = Number(quote.open?.[i]);
+      const h = Number(quote.high?.[i]);
+      const l = Number(quote.low?.[i]);
+      const c = Number(quote.close?.[i]);
+      const v = Number(quote.volume?.[i] ?? 0);
+      if (![o, h, l, c].every((x) => Number.isFinite(x) && x > 0)) continue;
+
+      const open = round(o, 4);
+      const close = round(c, 4);
+      const high = round(Math.max(h, open, close), 4);
+      const low = round(Math.min(l, open, close), 4);
+      const date = new Date(timestamps[i] * 1000).toISOString().slice(0, 10);
+      byDate.set(date, {
+        date,
+        open,
+        high,
+        low,
+        close,
+        volume: Number.isFinite(v) && v >= 0 ? round(v, 2) : 0,
+      });
+    }
+    return [...byDate.values()].slice(-1000);
+  }
+
+  return [];
 }
 
 // ============================================================================
@@ -41,7 +154,11 @@ apiRouter.get('/assets', async (_req, res, next) => {
        GROUP BY a.id
        ORDER BY a.market, a.ticker`
     );
-    return res.status(200).json({ assets: result.rows });
+    const assets = result.rows.map((row) => ({
+      ...row,
+      sync_supported: Boolean(SYNC_SOURCES[row.ticker]),
+    }));
+    return res.status(200).json({ assets });
   } catch (err) {
     return next(err);
   }
@@ -200,6 +317,67 @@ apiRouter.delete('/assets/:id', requireAuth, requireAdmin, async (req, res, next
       return res.status(404).json({ error: 'Ativo não encontrado' });
     }
     return res.status(204).end();
+  } catch (err) {
+    return next(err);
+  }
+});
+
+apiRouter.post('/assets/:id/sync', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    const assetId = parsePositiveInt(req.params.id);
+    if (!assetId) {
+      return res.status(400).json({ error: 'ID do ativo inválido' });
+    }
+
+    const assetRes = await query('SELECT id, ticker, name FROM assets WHERE id = $1', [assetId]);
+    const asset = assetRes.rows[0];
+    if (!asset) {
+      return res.status(404).json({ error: 'Ativo não encontrado' });
+    }
+
+    const source = SYNC_SOURCES[asset.ticker];
+    if (!source) {
+      return res.status(400).json({
+        error: `Sincronização automática não suportada para ${asset.ticker}. Ativos suportados: ${Object.keys(SYNC_SOURCES).join(', ')}`,
+      });
+    }
+
+    let candles;
+    try {
+      candles = await fetchExternalCandles(source);
+    } catch (fetchErr) {
+      return res.status(502).json({ error: `Falha ao consultar fonte externa: ${fetchErr.message}` });
+    }
+
+    if (!candles.length) {
+      return res.status(502).json({ error: 'Nenhum candle retornado pela fonte externa' });
+    }
+
+    const dates = candles.map((c) => c.date);
+    const opens = candles.map((c) => c.open);
+    const highs = candles.map((c) => c.high);
+    const lows = candles.map((c) => c.low);
+    const closes = candles.map((c) => c.close);
+    const volumes = candles.map((c) => c.volume);
+
+    await query(
+      `INSERT INTO candles (asset_id, date, open, high, low, close, volume)
+       SELECT $1, d, o, h, l, c, v
+       FROM UNNEST($2::date[], $3::numeric[], $4::numeric[], $5::numeric[], $6::numeric[], $7::numeric[])
+         AS t(d, o, h, l, c, v)
+       ON CONFLICT (asset_id, date) DO UPDATE
+       SET open = EXCLUDED.open,
+           high = EXCLUDED.high,
+           low = EXCLUDED.low,
+           close = EXCLUDED.close,
+           volume = EXCLUDED.volume`,
+      [assetId, dates, opens, highs, lows, closes, volumes]
+    );
+
+    return res.status(200).json({
+      syncedCount: candles.length,
+      latestDate: candles[candles.length - 1].date,
+    });
   } catch (err) {
     return next(err);
   }
@@ -431,6 +609,7 @@ apiRouter.get('/backtests', requireAuth, async (req, res, next) => {
          b.buy_hold_roi_percent::float,
          b.max_drawdown_percent::float,
          b.total_trades,
+         b.trades,
          b.created_at
        FROM backtests b
        JOIN strategies s ON s.id = b.strategy_id
@@ -439,7 +618,11 @@ apiRouter.get('/backtests', requireAuth, async (req, res, next) => {
        ORDER BY b.created_at DESC`,
       [req.user.id]
     );
-    return res.status(200).json({ backtests: result.rows });
+    const backtests = result.rows.map(({ trades, ...rest }) => ({
+      ...rest,
+      win_rate_percent: calcWinRate(trades),
+    }));
+    return res.status(200).json({ backtests });
   } catch (err) {
     return next(err);
   }
@@ -476,6 +659,7 @@ apiRouter.get('/backtests/:id', requireAuth, async (req, res, next) => {
          b.max_drawdown_percent::float,
          b.total_trades,
          b.equity_curve,
+         b.trades,
          b.created_at
        FROM backtests b
        JOIN strategies s ON s.id = b.strategy_id
@@ -484,13 +668,21 @@ apiRouter.get('/backtests/:id', requireAuth, async (req, res, next) => {
       [id]
     );
 
-    const backtest = result.rows[0];
-    if (!backtest) {
+    const row = result.rows[0];
+    if (!row) {
       return res.status(404).json({ error: 'Backtest não encontrado' });
     }
-    if (backtest.user_id !== req.user.id && req.user.role !== 'ADMIN') {
+    if (row.user_id !== req.user.id && req.user.role !== 'ADMIN') {
       return res.status(403).json({ error: 'Você não tem permissão para acessar este backtest' });
     }
+
+    const trades = Array.isArray(row.trades) ? row.trades : [];
+    const backtest = {
+      ...row,
+      trades,
+      markers: buildMarkersFromBacktest(row.equity_curve, trades),
+      win_rate_percent: calcWinRate(trades),
+    };
 
     return res.status(200).json({ backtest });
   } catch (err) {
@@ -531,6 +723,19 @@ apiRouter.post('/backtests', requireAuth, async (req, res, next) => {
       return res.status(403).json({ error: 'Você não tem permissão para rodar backtest com esta estratégia' });
     }
 
+    const effectiveParams = { ...strategy.params };
+    if (req.body?.feePercent !== undefined || req.body?.stopLossPercent !== undefined) {
+      const riskCheck = validateRiskParams({
+        feePercent: req.body?.feePercent ?? strategy.params?.feePercent,
+        stopLossPercent: req.body?.stopLossPercent ?? strategy.params?.stopLossPercent,
+      });
+      if (!riskCheck.valid) {
+        return res.status(400).json({ error: riskCheck.error });
+      }
+      effectiveParams.feePercent = riskCheck.feePercent;
+      effectiveParams.stopLossPercent = riskCheck.stopLossPercent;
+    }
+
     const assetRes = await query(
       'SELECT id, ticker, name, market, currency FROM assets WHERE id = $1',
       [assetId]
@@ -555,11 +760,7 @@ apiRouter.post('/backtests', requireAuth, async (req, res, next) => {
     );
 
     const candles = candlesRes.rows;
-    const minRequired = strategy.type === 'SMA'
-      ? Math.max(5, strategy.params.longPeriod + 1)
-      : strategy.type === 'RSI'
-        ? Math.max(5, strategy.params.period + 2)
-        : 5;
+    const minRequired = getMinCandlesRequired(strategy.type, effectiveParams);
 
     if (candles.length < minRequired) {
       return res.status(400).json({
@@ -570,7 +771,7 @@ apiRouter.post('/backtests', requireAuth, async (req, res, next) => {
     const sim = runBacktest({
       candles,
       type: strategy.type,
-      params: strategy.params,
+      params: effectiveParams,
       initialCapital,
     });
 
@@ -579,9 +780,9 @@ apiRouter.post('/backtests', requireAuth, async (req, res, next) => {
          user_id, strategy_id, asset_id, start_date, end_date,
          initial_capital, final_balance, roi_percent,
          buy_hold_final, buy_hold_roi_percent,
-         max_drawdown_percent, total_trades, equity_curve
+         max_drawdown_percent, total_trades, equity_curve, trades
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb)
        RETURNING id, created_at`,
       [
         req.user.id,
@@ -597,6 +798,7 @@ apiRouter.post('/backtests', requireAuth, async (req, res, next) => {
         sim.maxDrawdownPercent,
         sim.totalTrades,
         JSON.stringify(sim.equityCurve),
+        JSON.stringify(sim.trades),
       ]
     );
 
@@ -610,7 +812,7 @@ apiRouter.post('/backtests', requireAuth, async (req, res, next) => {
         asset_id: asset.id,
         strategy_name: strategy.name,
         strategy_type: strategy.type,
-        strategy_params: strategy.params,
+        strategy_params: effectiveParams,
         asset_ticker: asset.ticker,
         asset_name: asset.name,
         start_date: candles[0].date,
@@ -621,8 +823,11 @@ apiRouter.post('/backtests', requireAuth, async (req, res, next) => {
         buy_hold_final: sim.buyHoldFinal,
         buy_hold_roi_percent: sim.buyHoldRoiPercent,
         max_drawdown_percent: sim.maxDrawdownPercent,
+        win_rate_percent: sim.winRatePercent,
         total_trades: sim.totalTrades,
         equity_curve: sim.equityCurve,
+        trades: sim.trades,
+        markers: sim.markers,
         created_at: saved.created_at,
       },
     });
@@ -660,6 +865,7 @@ apiRouter.get('/backtests/:id/export', requireAuth, async (req, res, next) => {
          b.max_drawdown_percent::float,
          b.total_trades,
          b.equity_curve,
+         b.trades,
          b.created_at
        FROM backtests b
        JOIN strategies s ON s.id = b.strategy_id
@@ -676,8 +882,11 @@ apiRouter.get('/backtests/:id/export', requireAuth, async (req, res, next) => {
       return res.status(403).json({ error: 'Você não tem permissão para exportar este backtest' });
     }
 
+    const trades = Array.isArray(row.trades) ? row.trades : [];
+    const markers = buildMarkersFromBacktest(row.equity_curve, trades);
+
     const payload = {
-      schemaVersion: '1.0',
+      schemaVersion: '1.1',
       exportedAt: new Date().toISOString(),
       backtestId: row.id,
       asset: {
@@ -705,8 +914,11 @@ apiRouter.get('/backtests/:id/export', requireAuth, async (req, res, next) => {
         buyHoldRoiPercent: row.buy_hold_roi_percent,
         outperformancePercent: Math.round((row.roi_percent - row.buy_hold_roi_percent) * 100) / 100,
         maxDrawdownPercent: row.max_drawdown_percent,
+        winRatePercent: calcWinRate(trades),
         totalTrades: row.total_trades,
       },
+      markers,
+      trades,
       series: row.equity_curve,
     };
 

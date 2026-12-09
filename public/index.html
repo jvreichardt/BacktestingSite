@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body data-page="dashboard">
@@ -42,23 +42,24 @@
     <!-- Tela de Autenticação -->
     <section id="auth-section" class="auth-layout hidden" aria-label="Autenticação">
       <article class="hero-copy">
-        <span class="eyebrow">SIMULADOR HISTÓRICO · CRIPTO &amp; AÇÕES</span>
-        <h1>Valide estratégias de mercado com dados históricos antes de arriscar capital.</h1>
+        <span class="eyebrow">SIMULADOR HISTÓRICO · DADOS REAIS ATÉ DEZ/2026</span>
+        <h1>Teste estratégias de mercado em candles reais antes de arriscar capital.</h1>
         <p class="lead">
-          Compare <strong>SMA</strong>, <strong>RSI</strong> e <strong>DCA</strong> contra <strong>Buy &amp; Hold</strong>
-          em 2 anos de histórico diário de BTC, ETH, SPY e AAPL — e exporte a série temporal em JSON limpo para seus vídeos.
+          Compare <strong>SMA</strong>, <strong>EMA</strong>, <strong>RSI</strong>, <strong>Bollinger</strong>,
+          <strong>Donchian</strong> e <strong>DCA</strong> contra <strong>Buy &amp; Hold</strong> com taxas,
+          stop-loss, gráfico interativo de candles e exportação JSON para vídeos.
         </p>
 
         <div class="feature-grid">
           <div class="feature-item">
             <span class="mono accent">01</span>
-            <h3>Curva vs. Buy &amp; Hold</h3>
-            <p>Visualize ROI, Saldo Final, Drawdown Máximo e sinais de entrada e saída dia a dia.</p>
+            <h3>Candles Reais + Sinais</h3>
+            <p>Aproxime, navegue na linha do tempo e veja exatamente onde a estratégia comprou e vendeu.</p>
           </div>
           <div class="feature-item">
             <span class="mono accent">02</span>
             <h3>Export JSON (Remotion)</h3>
-            <p>Baixe métricas e série temporal estruturadas com um clique para gráficos animados.</p>
+            <p>Baixe curva de patrimônio, marcadores e tabela de trades prontos para gráficos animados.</p>
           </div>
         </div>
       </article>
@@ -81,7 +82,7 @@
           <button type="submit" class="btn btn-primary btn-full">Entrar no Simulador</button>
 
           <div class="demo-box">
-            <span class="small muted">Acesso rápido (contas do seed):</span>
+            <span class="small muted">Acesso rápido (contas de exemplo):</span>
             <div class="demo-actions">
               <button type="button" class="btn btn-ghost btn-sm" data-demo-login="user">Conta USER</button>
               <button type="button" class="btn btn-ghost btn-sm" data-demo-login="admin">Conta ADMIN</button>
@@ -107,95 +108,76 @@
       </article>
     </section>
 
-    <!-- Dashboard Principal -->
-    <div id="dashboard-section" class="dashboard-stack hidden">
-      <!-- KPIs -->
-      <section class="kpi-grid" aria-label="Indicadores do backtest">
-        <article class="card kpi-card">
-          <span class="kpi-label">ROI da Estratégia</span>
-          <strong id="kpi-roi" class="kpi-value mono">—</strong>
-          <span id="kpi-vs-bh" class="kpi-sub muted">Rode uma simulação para comparar</span>
-        </article>
-        <article class="card kpi-card">
-          <span class="kpi-label">Saldo Final</span>
-          <strong id="kpi-final" class="kpi-value mono">—</strong>
-          <span id="kpi-initial" class="kpi-sub muted">Capital inicial: —</span>
-        </article>
-        <article class="card kpi-card">
-          <span class="kpi-label">Max Drawdown</span>
-          <strong id="kpi-drawdown" class="kpi-value mono">—</strong>
-          <span class="kpi-sub muted">Maior queda topo ao fundo</span>
-        </article>
-        <article class="card kpi-card">
-          <span class="kpi-label">Operações (Trades)</span>
-          <strong id="kpi-trades" class="kpi-value mono">—</strong>
-          <span id="kpi-bh-roi" class="kpi-sub muted">Buy &amp; Hold: —</span>
-        </article>
-      </section>
-
-      <!-- Gráfico Principal -->
-      <section class="card chart-card" aria-label="Gráfico de evolução patrimonial">
-        <div class="card-header">
-          <div>
-            <h2 id="chart-title">Curva de Patrimônio — Estratégia vs. Buy &amp; Hold</h2>
-            <p id="chart-subtitle" class="muted small">Selecione uma estratégia e um ativo abaixo para iniciar.</p>
-          </div>
-          <div class="header-actions">
-            <button type="button" id="btn-copy-json" class="btn btn-ghost btn-sm" disabled>Copiar JSON</button>
-            <button type="button" id="btn-export-json" class="btn btn-accent btn-sm" disabled>Exportar JSON</button>
-          </div>
-        </div>
-        <div class="chart-wrap">
-          <canvas id="equity-chart"></canvas>
-          <div id="chart-empty" class="chart-empty">
-            <p>Nenhum backtest carregado no gráfico.</p>
-            <span class="small muted">Execute uma nova simulação ou clique em um item do histórico abaixo.</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- Simulador + Estratégias -->
-      <div class="workspace-grid">
+    <!-- Dashboard Principal (Workspace lado a lado no desktop) -->
+    <div id="dashboard-section" class="app-layout hidden">
+      <!-- Coluna Esquerda: Simulador Guiado + Minhas Estratégias -->
+      <aside class="sidebar-col" aria-label="Configuração e estratégias">
         <section class="card" aria-label="Executar backtest">
           <div class="card-header">
             <div>
-              <h2>Executar Simulação</h2>
-              <p class="small muted">Aplica a estratégia escolhida sobre os candles históricos do banco.</p>
+              <h2>Simulador de Backtest</h2>
+              <p class="small muted">Escolha ativo, período, estratégia e parâmetros de risco.</p>
             </div>
           </div>
 
           <form id="backtest-form" class="form-stack">
             <div class="field">
-              <label for="bt-strategy">Estratégia</label>
-              <select id="bt-strategy" name="strategyId" required></select>
-            </div>
-
-            <div class="field">
-              <label for="bt-asset">Ativo</label>
+              <label for="bt-asset">1. Ativo</label>
               <select id="bt-asset" name="assetId" required></select>
             </div>
 
             <div class="field-row">
               <div class="field">
                 <label for="bt-start">Data Inicial</label>
-                <input id="bt-start" name="startDate" type="date" value="2024-01-01" required />
+                <input id="bt-start" name="startDate" type="date" required />
               </div>
               <div class="field">
                 <label for="bt-end">Data Final</label>
-                <input id="bt-end" name="endDate" type="date" value="2025-12-31" required />
+                <input id="bt-end" name="endDate" type="date" required />
               </div>
             </div>
 
-            <div class="preset-row">
-              <span class="small muted">Período rápido:</span>
-              <button type="button" class="pill-btn" data-range="6m">Últimos 6M</button>
-              <button type="button" class="pill-btn" data-range="1y">Último 1A</button>
-              <button type="button" class="pill-btn" data-range="2y">2 Anos (Total)</button>
+            <div class="preset-row" aria-label="Atalhos de período">
+              <span class="small muted">Período:</span>
+              <button type="button" class="pill-btn" data-range="6m">6M</button>
+              <button type="button" class="pill-btn" data-range="1y">1A</button>
+              <button type="button" class="pill-btn" data-range="2y">2A</button>
+              <button type="button" class="pill-btn" data-range="all">Tudo</button>
             </div>
 
             <div class="field">
-              <label for="bt-capital">Capital Inicial (USD)</label>
+              <label for="bt-strategy">2. Estratégia</label>
+              <select id="bt-strategy" name="strategyId" required></select>
+            </div>
+
+            <!-- Quadro Explicativo Dinâmico -->
+            <div id="strategy-explainer" class="explainer-box" aria-live="polite">
+              <div class="explainer-head">
+                <strong id="exp-title">Selecione uma estratégia</strong>
+                <span id="exp-badge" class="badge mono">—</span>
+              </div>
+              <p id="exp-how" class="small muted">Escolha uma estratégia para ver como ela opera.</p>
+              <ul class="explainer-rules">
+                <li><span class="rule-tag pos">Compra</span> <span id="exp-buy">—</span></li>
+                <li><span class="rule-tag neg">Venda</span> <span id="exp-sell">—</span></li>
+              </ul>
+              <div id="exp-params" class="explainer-params mono small muted"></div>
+            </div>
+
+            <div class="field">
+              <label for="bt-capital">3. Capital Inicial (USD)</label>
               <input id="bt-capital" name="initialCapital" type="number" step="0.01" min="1" value="10000" required />
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="bt-fee">Taxa por operação (%)</label>
+                <input id="bt-fee" name="feePercent" type="number" step="0.01" min="0" max="10" value="0.1" />
+              </div>
+              <div class="field">
+                <label for="bt-stop">Stop-Loss (%, 0 = off)</label>
+                <input id="bt-stop" name="stopLossPercent" type="number" step="0.5" min="0" max="99" value="0" />
+              </div>
             </div>
 
             <button type="submit" id="btn-run-backtest" class="btn btn-primary btn-full">
@@ -204,13 +186,13 @@
           </form>
         </section>
 
-        <section class="card" aria-label="Gerenciar estratégias">
+        <section class="card" aria-label="Minhas estratégias">
           <div class="card-header">
             <div>
               <h2>Minhas Estratégias</h2>
-              <p class="small muted">Crie, edite ou remova estratégias SMA, RSI e DCA.</p>
+              <p class="small muted">Gerencie parâmetros e salve novas regras.</p>
             </div>
-            <button type="button" id="btn-new-strategy" class="btn btn-ghost btn-sm">+ Nova Estratégia</button>
+            <button type="button" id="btn-new-strategy" class="btn btn-ghost btn-sm">+ Nova</button>
           </div>
 
           <form id="strategy-form" class="strategy-editor hidden">
@@ -220,22 +202,26 @@
               <button type="button" id="btn-cancel-strategy" class="btn-link small">Cancelar</button>
             </div>
 
-            <div class="field-row">
-              <div class="field">
-                <label for="strat-name">Nome</label>
-                <input id="strat-name" type="text" required minlength="2" maxlength="120" placeholder="Ex.: SMA 7/25 Tendência" />
-              </div>
-              <div class="field">
-                <label for="strat-type">Tipo</label>
-                <select id="strat-type">
-                  <option value="SMA">SMA (Médias Móveis)</option>
-                  <option value="RSI">RSI (Força Relativa)</option>
-                  <option value="DCA">DCA (Aporte Recorrente)</option>
-                </select>
-              </div>
+            <div class="field">
+              <label for="strat-name">Nome</label>
+              <input id="strat-name" type="text" required minlength="2" maxlength="120" placeholder="Ex.: EMA 12/26 Tendência" />
             </div>
 
-            <div id="params-sma" class="field-row">
+            <div class="field">
+              <label for="strat-type">Modelo de Estratégia</label>
+              <select id="strat-type">
+                <option value="SMA_CROSS">SMA_CROSS — Médias Móveis Simples</option>
+                <option value="EMA_CROSS">EMA_CROSS — Médias Móveis Exponenciais</option>
+                <option value="RSI">RSI — Índice de Força Relativa</option>
+                <option value="BOLLINGER">BOLLINGER — Bandas de Bollinger</option>
+                <option value="DONCHIAN">DONCHIAN — Rompimento de Canal</option>
+                <option value="DCA">DCA — Aporte Recorrente</option>
+              </select>
+            </div>
+
+            <div id="editor-explainer" class="small muted editor-hint"></div>
+
+            <div id="params-ma" class="field-row">
               <div class="field">
                 <label for="param-short">Média Curta (dias)</label>
                 <input id="param-short" type="number" value="9" min="2" max="200" />
@@ -248,16 +234,38 @@
 
             <div id="params-rsi" class="field-row-3 hidden">
               <div class="field">
-                <label for="param-period">Período RSI</label>
+                <label for="param-period">Período</label>
                 <input id="param-period" type="number" value="14" min="2" max="100" />
               </div>
               <div class="field">
-                <label for="param-oversold">Compra (&lt; X)</label>
+                <label for="param-oversold">Compra &lt;</label>
                 <input id="param-oversold" type="number" value="30" min="1" max="99" />
               </div>
               <div class="field">
-                <label for="param-overbought">Venda (&gt; Y)</label>
+                <label for="param-overbought">Venda &gt;</label>
                 <input id="param-overbought" type="number" value="70" min="1" max="99" />
+              </div>
+            </div>
+
+            <div id="params-bollinger" class="field-row hidden">
+              <div class="field">
+                <label for="param-bb-period">Período (dias)</label>
+                <input id="param-bb-period" type="number" value="20" min="5" max="200" />
+              </div>
+              <div class="field">
+                <label for="param-bb-std">Desvio Padrão</label>
+                <input id="param-bb-std" type="number" step="0.1" value="2" min="0.5" max="5" />
+              </div>
+            </div>
+
+            <div id="params-donchian" class="field-row hidden">
+              <div class="field">
+                <label for="param-don-entry">Rompimento (dias)</label>
+                <input id="param-don-entry" type="number" value="20" min="2" max="200" />
+              </div>
+              <div class="field">
+                <label for="param-don-exit">Saída (dias)</label>
+                <input id="param-don-exit" type="number" value="10" min="2" max="200" />
               </div>
             </div>
 
@@ -267,61 +275,171 @@
                 <input id="param-interval" type="number" value="7" min="1" max="365" />
               </div>
               <div class="field">
-                <label for="param-amount">Valor por aporte (USD)</label>
+                <label for="param-amount">Valor por aporte ($)</label>
                 <input id="param-amount" type="number" step="0.01" value="250" min="1" />
+              </div>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="param-fee">Taxa padrão (%)</label>
+                <input id="param-fee" type="number" step="0.01" value="0.1" min="0" max="10" />
+              </div>
+              <div class="field">
+                <label for="param-stop">Stop-Loss padrão (%)</label>
+                <input id="param-stop" type="number" step="0.5" value="0" min="0" max="99" />
               </div>
             </div>
 
             <div class="field">
               <label for="strat-desc">Descrição (opcional)</label>
-              <input id="strat-desc" type="text" placeholder="Resumo curto da tese da estratégia" />
+              <input id="strat-desc" type="text" placeholder="Resumo da tese" />
             </div>
 
-            <button type="submit" class="btn btn-primary btn-sm">Salvar Estratégia</button>
+            <button type="submit" class="btn btn-primary btn-sm btn-full">Salvar Estratégia</button>
           </form>
 
           <ul id="strategy-list" class="strategy-list"></ul>
         </section>
-      </div>
+      </aside>
 
-      <!-- Histórico de Backtests -->
-      <section class="card" aria-label="Histórico de backtests">
-        <div class="card-header">
-          <div>
-            <h2>Histórico de Simulações</h2>
-            <p class="small muted">Clique em qualquer linha para recarregar o gráfico ou exportar para vídeo.</p>
+      <!-- Coluna Direita: KPIs + Gráfico Interativo em 3 Abas + Histórico -->
+      <div class="results-col">
+        <section class="kpi-grid" aria-label="Indicadores do backtest">
+          <article class="card kpi-card">
+            <span class="kpi-label">ROI da Estratégia</span>
+            <strong id="kpi-roi" class="kpi-value mono">—</strong>
+            <span id="kpi-vs-bh" class="kpi-sub muted">Rode uma simulação</span>
+          </article>
+          <article class="card kpi-card">
+            <span class="kpi-label">Saldo Final</span>
+            <strong id="kpi-final" class="kpi-value mono">—</strong>
+            <span id="kpi-initial" class="kpi-sub muted">Capital inicial: —</span>
+          </article>
+          <article class="card kpi-card">
+            <span class="kpi-label">Max Drawdown</span>
+            <strong id="kpi-drawdown" class="kpi-value mono">—</strong>
+            <span class="kpi-sub muted">Maior queda topo ao fundo</span>
+          </article>
+          <article class="card kpi-card">
+            <span class="kpi-label">Win Rate / Trades</span>
+            <strong id="kpi-winrate" class="kpi-value mono">—</strong>
+            <span id="kpi-bh-roi" class="kpi-sub muted">Buy &amp; Hold: —</span>
+          </article>
+        </section>
+
+        <!-- Área Interativa com 3 Abas -->
+        <section class="card chart-card" aria-label="Análise gráfica e operações">
+          <div class="card-header">
+            <div>
+              <h2 id="chart-title">Candles &amp; Sinais da Estratégia</h2>
+              <p id="chart-subtitle" class="muted small">Execute um backtest ao lado para explorar o gráfico com zoom.</p>
+            </div>
+            <div class="header-actions">
+              <button type="button" id="btn-reset-zoom" class="btn btn-ghost btn-sm" disabled>Resetar Zoom</button>
+              <button type="button" id="btn-copy-json" class="btn btn-ghost btn-sm" disabled>Copiar JSON</button>
+              <button type="button" id="btn-export-json" class="btn btn-ghost btn-sm" disabled>Exportar JSON</button>
+            </div>
           </div>
-          <span id="history-count" class="badge mono">0 registros</span>
-        </div>
 
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Ativo</th>
-                <th>Estratégia</th>
-                <th>Período</th>
-                <th class="num">Saldo Final</th>
-                <th class="num">ROI</th>
-                <th class="num">Buy &amp; Hold</th>
-                <th class="num">Drawdown</th>
-                <th class="num">Trades</th>
-                <th class="actions-col">Ações</th>
-              </tr>
-            </thead>
-            <tbody id="backtests-tbody">
-              <tr><td colspan="9" class="muted center">Nenhuma simulação registrada ainda.</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+          <div class="view-tabs" role="tablist" aria-label="Modos de visualização do resultado">
+            <button type="button" class="view-tab active" data-result-tab="candles" role="tab" aria-selected="true">
+              Candles &amp; Sinais
+            </button>
+            <button type="button" class="view-tab" data-result-tab="equity" role="tab" aria-selected="false">
+              Patrimônio vs. Buy &amp; Hold
+            </button>
+            <button type="button" class="view-tab" data-result-tab="trades" role="tab" aria-selected="false">
+              Operações (<span id="trades-tab-count" class="mono">0</span>)
+            </button>
+          </div>
+
+          <!-- Aba 1: Candles OHLC + Sinais -->
+          <div id="tab-candles" class="tab-pane">
+            <div id="candles-readout" class="chart-readout mono small muted">
+              Passe o mouse sobre os candles ou use o scroll para dar zoom.
+            </div>
+            <div class="chart-stage">
+              <div id="candles-chart" class="lw-chart"></div>
+              <div id="chart-empty" class="chart-empty">
+                <p>Nenhum backtest carregado.</p>
+                <span class="small muted">Clique em "Rodar Backtest" ou selecione um item no histórico abaixo.</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Aba 2: Patrimônio vs. Buy & Hold -->
+          <div id="tab-equity" class="tab-pane hidden">
+            <div id="equity-readout" class="chart-readout mono small muted">
+              Comparativo diário entre a estratégia e Buy &amp; Hold (linha cinza tracejada).
+            </div>
+            <div class="chart-stage">
+              <div id="equity-chart" class="lw-chart"></div>
+            </div>
+          </div>
+
+          <!-- Aba 3: Tabela de Trades -->
+          <div id="tab-trades" class="tab-pane hidden">
+            <div class="table-wrap trades-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Entrada</th>
+                    <th class="num">Preço Entrada</th>
+                    <th>Saída</th>
+                    <th class="num">Preço Saída</th>
+                    <th>Motivo</th>
+                    <th class="num">Retorno</th>
+                    <th class="num">Resultado ($)</th>
+                  </tr>
+                </thead>
+                <tbody id="trades-tbody">
+                  <tr><td colspan="7" class="muted center">Nenhuma operação registrada.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Histórico de Backtests -->
+        <section class="card" aria-label="Histórico de backtests">
+          <div class="card-header">
+            <div>
+              <h2>Histórico de Simulações</h2>
+              <p class="small muted">Recarregue qualquer simulação no gráfico ou baixe o JSON.</p>
+            </div>
+            <span id="history-count" class="badge mono">0 registros</span>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Ativo</th>
+                  <th>Estratégia</th>
+                  <th>Período</th>
+                  <th class="num">Saldo Final</th>
+                  <th class="num">ROI</th>
+                  <th class="num">Buy &amp; Hold</th>
+                  <th class="num">Drawdown</th>
+                  <th class="num">Trades</th>
+                  <th class="actions-col">Ações</th>
+                </tr>
+              </thead>
+              <tbody id="backtests-tbody">
+                <tr><td colspan="9" class="muted center">Nenhuma simulação registrada ainda.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
     </div>
   </main>
 
   <footer class="footer">
     <div class="container footer-inner">
-      <span class="small muted">BacktestLab · Desenvolvimento Web I (A2)</span>
-      <span class="small muted mono">Node.js · Express · PostgreSQL · Chart.js</span>
+      <span class="small muted">BacktestLab · Simulador de Estratégias</span>
+      <span class="small muted mono">Node.js · Express · PostgreSQL · Lightweight Charts</span>
     </div>
   </footer>
 </body>
